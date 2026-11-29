@@ -1,0 +1,68 @@
+# declare filmsim/color IR modules
+module:colour:ir
+module:filmsim:01
+module:i-lut:filmsim
+module:i-lut:spectem
+
+
+# white balance, channel rotations (r->b, g->r, b->g)
+param:colour:01:temp:6504
+param:colour:01:white:0.2191:1:2.15742:0
+param:colour:ir:matrix:5
+param:colour:ir:mat:0:0:1:1:0:0:0:1:0
+param:colour:ir:white:1:1:1:1
+param:colour:ir:sat:1.0
+param:colour:ir:exposure:0
+param:colour:ir:gamut:0
+param:colour:ir:clip:0
+
+# wire up the filmsim and spectra luts
+param:i-lut:filmsim:filename:data/filmsim.lut
+param:i-lut:spectem:filename:data/spectra-em.lut
+
+# configure the filmsim (updated for current nightly)
+param:filmsim:01:process:0
+param:filmsim:01:film:5
+param:filmsim:01:ev film:0
+param:filmsim:01:g film:1
+param:filmsim:01:couplers:1
+param:filmsim:01:cp amt:0.25
+param:filmsim:01:cp rad:52.5
+param:filmsim:01:grain:1
+param:filmsim:01:size:0.600492
+param:filmsim:01:uniform:1.0
+param:filmsim:01:paper:2
+param:filmsim:01:ev paper:0.22
+param:filmsim:01:g paper:1.07422
+param:filmsim:01:enlarge:0
+param:filmsim:01:filter c:0
+param:filmsim:01:filter m:0.768435
+param:filmsim:01:filter y:0.771348
+param:filmsim:01:tune m:-0.45
+param:filmsim:01:tune y:0.0
+param:filmsim:01:halation:0
+param:filmsim:01:radius:104.886
+param:filmsim:01:hal amt:0.35
+param:filmsim:01:hal mids:0
+param:filmsim:01:scat amt:0.2
+param:filmsim:01:strength:0.8:0.05:0.01:0
+param:filmsim:01:preflash:0
+param:filmsim:01:pf ev:-10
+param:filmsim:01:pf m:0
+param:filmsim:01:pf y:0
+param:filmsim:01:input:0
+
+# wire up the color ir -> filmsim and display
+connect:colour:01:output:colour:ir:input
+connect:colour:ir:output:filmsim:01:input
+connect:filmsim:01:output:display:main:input
+connect:filmsim:01:output:hist:01:input
+
+# wire the luts into filmsim
+connect:i-lut:filmsim:output:filmsim:01:filmsim
+connect:i-lut:spectem:output:filmsim:01:spectra
+
+# unwire the pre-existing filmcurv pipeline
+connect:-1:-1:-1:filmcurv:01:input
+connect:-1:-1:-1:llap:01:input
+connect:-1:-1:-1:grade:01:input
