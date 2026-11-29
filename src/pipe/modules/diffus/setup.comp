@@ -1,0 +1,202 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "shared.glsl"
+#include "constants.h"
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 1) uniform params_t
+{
+  int   family;
+  float strength;
+  float scale;
+  float warmth;
+  float core_int;
+  float core_sz;
+  float halo_int;
+  float halo_sz;
+  float blm_int;
+  float blm_sz;
+  float frame_mm;
+} params;
+
+layout(set = 1, binding = 0, std430) buffer buf_prep_t
+{
+  vec4 meta;
+  vec4 w[DIFFUS_NUM_TAPS];
+} prep;
+
+const float s_core_lam[DIFFUS_NUM_FAMILIES]    = float[](  10.0,  16.0,  14.0,   20.0 );
+const float s_halo_lam[DIFFUS_NUM_FAMILIES]    = float[](  50.0,  95.0, 150.0,  200.0 );
+const float s_bloom_lam[DIFFUS_NUM_FAMILIES]   = float[]( 260.0, 380.0, 650.0, 1000.0 );
+const float s_bloom_alpha[DIFFUS_NUM_FAMILIES] = float[](   3.2,   3.5,   2.9,    2.5 );
+
+const float s_wc[DIFFUS_NUM_FAMILIES]          = float[](  0.60,  0.40,  0.28,   0.22 );
+const float s_wh[DIFFUS_NUM_FAMILIES]          = float[](  0.30,  0.47,  0.42,   0.30 );
+const float s_wb[DIFFUS_NUM_FAMILIES]          = float[](  0.10,  0.13,  0.30,   0.48 );
+const float s_warmth_base[DIFFUS_NUM_FAMILIES] = float[](  0.00,  0.65,  0.40,   0.85 );
+const float s_gain[DIFFUS_NUM_FAMILIES]        = float[](  0.65,  0.75,  1.05,   1.00 );
+
+float strength_to_scatter(float strength, int f)
+{
+  if(strength <= 0.0) return 0.0;
+  float base;
+  if(strength < 0.125)
+  {
+    base = 0.10 * (strength / 0.125);
+  }
+  else if(strength >= 2.0)
+  {
+    base = 0.75;
+  }
+  else
+  {
+    // log2 piecewise-linear interpolation on [0.125, 0.25, 0.5, 1.0, 2.0]
+    // -> [-3, -2, -1, 0, 1] -> [0.10, 0.20, 0.35, 0.55, 0.75]
+    const float ls = log2(strength);
+    const float frac_table[5] = float[](0.10, 0.20, 0.35, 0.55, 0.75);
+    float pos = clamp(ls + 3.0, 0.0, 4.0);
+    int idx = min(int(floor(pos)), 3);
+    float t = pos - float(idx);
+    base = mix(frac_table[idx], frac_table[idx + 1], t);
+  }
+  return clamp(base * s_gain[f], 0.0, 0.99);
+}
+
+void project_exponential(float lam, vec3 rgb_w, float sigmas[DIFFUS_NUM_TAPS], inout vec3 acc[DIFFUS_NUM_TAPS])
+{
+  float p[DIFFUS_NUM_TAPS];
+  float sum_p = 0.0;
+  int best_k = 0;
+  float best_dist = 1e30;
+  for(int k = 0; k < DIFFUS_NUM_TAPS; k++)
+  {
+    float u = sigmas[k] / max(lam, 1e-6);
+    float d = abs(log(max(u, 1e-6)));
+    if(d < best_dist)
+    {
+      best_dist = d;
+      best_k = k;
+    }
+    // Maxwell-Boltzmann log-sigma density: sqrt(2/pi) * u^3 * exp(-0.5 * u^2).
+    // Guard u < 10.0 so exp(-0.5 * u^2) stays free of denormals/NaN.
+    float val = (u < 10.0) ? ((u * u * u) * exp(-0.5 * u * u)) : 0.0;
+    p[k] = val;
+    sum_p += val;
+  }
+  if(sum_p > 1e-20)
+  {
+    float inv_sum = 1.0 / sum_p;
+    for(int k = 0; k < DIFFUS_NUM_TAPS; k++)
+      acc[k] += rgb_w * (p[k] * inv_sum);
+  }
+  else
+  {
+    acc[best_k] += rgb_w;
+  }
+}
+
+void main()
+{
+  int f = clamp(params.family, 0, DIFFUS_NUM_FAMILIES - 1);
+  float p_s = strength_to_scatter(params.strength, f);
+
+  float wc = s_wc[f] * max(params.core_int, 0.0);
+  float wh = s_wh[f] * max(params.halo_int, 0.0);
+  float wb = s_wb[f] * max(params.blm_int,  0.0);
+  float w_tot = wc + wh + wb;
+  if(w_tot <= 0.0)
+  {
+    wc = s_wc[f];
+    wh = s_wh[f];
+    wb = s_wb[f];
+  }
+  else
+  {
+    wc /= w_tot;
+    wh /= w_tot;
+    wb /= w_tot;
+  }
+
+  float sc = max(params.scale,   1e-6);
+  float cs = max(params.core_sz, 1e-6);
+  float hs = max(params.halo_sz, 1e-6);
+  float bs = max(params.blm_sz,  1e-6);
+
+  float core_c  = s_core_lam[f]  * cs;
+  float halo_c  = s_halo_lam[f]  * hs;
+  float bloom_c = s_bloom_lam[f] * bs;
+
+  float lam_min = min(core_c / 1.5, min(halo_c / 2.0, bloom_c / 2.5));
+  float lam_max = max(core_c * 1.5, max(halo_c * 2.0, bloom_c * 2.5));
+  float s_min_um = lam_min * sc * DIFFUS_SIGMA_MIN_MULT;
+  float s_max_um = lam_max * sc * DIFFUS_SIGMA_MAX_MULT;
+  float ratio = s_max_um / max(s_min_um, 1e-6);
+
+  float sigmas[DIFFUS_NUM_TAPS];
+  vec3 acc[DIFFUS_NUM_TAPS];
+  for(int k = 0; k < DIFFUS_NUM_TAPS; k++)
+  {
+    float t = float(k) / float(DIFFUS_NUM_TAPS - 1);
+    sigmas[k] = s_min_um * pow(ratio, t);
+    acc[k] = vec3(0.0);
+  }
+
+  // 1. Core group (2 components, spread 1.5, uniform weights)
+  float c_lo = log(core_c / 1.5);
+  float c_hi = log(core_c * 1.5);
+  for(int i = 0; i < 2; i++)
+  {
+    float lam = exp(mix(c_lo, c_hi, float(i))) * sc;
+    project_exponential(lam, vec3(wc * 0.5), sigmas, acc);
+  }
+
+  // 2. Halo group (3 components, spread 2.0, energy-conserving warmth redistribution)
+  float h_lo = log(halo_c / 2.0);
+  float h_hi = log(halo_c * 2.0);
+  float eff_warmth = clamp(s_warmth_base[f] + params.warmth, -1.5, 1.5);
+  const vec3 warmth_axis = vec3(1.30, 0.15, -1.45);
+  const float g_grad[3] = float[](-1.0, 0.0, 1.0); // already centred for uniform weights
+  vec3 hw[3];
+  vec3 h_sum = vec3(0.0);
+  for(int i = 0; i < 3; i++)
+  {
+    hw[i] = max(vec3(1.0 / 3.0) * (1.0 + eff_warmth * warmth_axis * g_grad[i]), vec3(0.0));
+    h_sum += hw[i];
+  }
+  for(int i = 0; i < 3; i++)
+  {
+    vec3 h_norm = vec3(
+      (h_sum.r > 0.0) ? (hw[i].r / h_sum.r) : (1.0 / 3.0),
+      (h_sum.g > 0.0) ? (hw[i].g / h_sum.g) : (1.0 / 3.0),
+      (h_sum.b > 0.0) ? (hw[i].b / h_sum.b) : (1.0 / 3.0));
+    float lam = exp(mix(h_lo, h_hi, 0.5 * float(i))) * sc;
+    project_exponential(lam, wh * h_norm, sigmas, acc);
+  }
+
+  // 3. Bloom group (4 components, spread 2.5, power-law w_k ~ lam^(2 - alpha))
+  float b_lo = log(bloom_c / 2.5);
+  float b_hi = log(bloom_c * 2.5);
+  float b_lams[4];
+  float b_w[4];
+  float b_sum = 0.0;
+  float p_exp = 2.0 - s_bloom_alpha[f];
+  for(int i = 0; i < 4; i++)
+  {
+    b_lams[i] = exp(mix(b_lo, b_hi, float(i) / 3.0));
+    b_w[i] = pow(b_lams[i], p_exp);
+    b_sum += b_w[i];
+  }
+  for(int i = 0; i < 4; i++)
+    project_exponential(b_lams[i] * sc, vec3(wb * (b_w[i] / b_sum)), sigmas, acc);
+
+  // Final per-channel normalization to guarantee exact energy conservation.
+  vec3 total_w = vec3(0.0);
+  for(int k = 0; k < DIFFUS_NUM_TAPS; k++)
+    total_w += acc[k];
+  vec3 inv_w = 1.0 / max(total_w, vec3(1e-10));
+
+  prep.meta = vec4(p_s, 0.0, 0.0, 0.0);
+  for(int k = 0; k < DIFFUS_NUM_TAPS; k++)
+    prep.w[k] = vec4(acc[k] * inv_w, 0.0);
+}

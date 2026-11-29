@@ -1,0 +1,11 @@
+family:int:1:1
+strength:float:1:0.5
+scale:float:1:1.0
+warmth:float:1:0.0
+core int:float:1:1.0
+core sz:float:1:1.0
+halo int:float:1:1.0
+halo sz:float:1:1.0
+blm int:float:1:1.0
+blm sz:float:1:1.0
+frame mm:float:1:35.0

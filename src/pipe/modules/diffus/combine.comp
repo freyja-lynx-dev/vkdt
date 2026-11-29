@@ -1,0 +1,58 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "shared.glsl"
+#include "constants.h"
+
+layout(local_size_x = DT_LOCAL_SIZE_X, local_size_y = DT_LOCAL_SIZE_Y, local_size_z = 1) in;
+
+layout(set = 1, binding = 0) uniform sampler2D img_in;
+layout(set = 1, binding = 1) uniform writeonly image2D img_out;
+layout(set = 1, binding = 2, std430) readonly buffer buf_prep_t
+{
+  vec4 meta;
+  vec4 w[DIFFUS_NUM_TAPS];
+} prep;
+
+layout(set = 1, binding = 3)  uniform sampler2D img_b0;
+layout(set = 1, binding = 4)  uniform sampler2D img_b1;
+layout(set = 1, binding = 5)  uniform sampler2D img_b2;
+layout(set = 1, binding = 6)  uniform sampler2D img_b3;
+layout(set = 1, binding = 7)  uniform sampler2D img_b4;
+layout(set = 1, binding = 8)  uniform sampler2D img_b5;
+layout(set = 1, binding = 9)  uniform sampler2D img_b6;
+layout(set = 1, binding = 10) uniform sampler2D img_b7;
+layout(set = 1, binding = 11) uniform sampler2D img_b8;
+layout(set = 1, binding = 12) uniform sampler2D img_b9;
+layout(set = 1, binding = 13) uniform sampler2D img_b10;
+layout(set = 1, binding = 14) uniform sampler2D img_b11;
+layout(set = 1, binding = 15) uniform sampler2D img_b12;
+layout(set = 1, binding = 16) uniform sampler2D img_b13;
+layout(set = 1, binding = 17) uniform sampler2D img_b14;
+layout(set = 1, binding = 18) uniform sampler2D img_b15;
+
+void main()
+{
+  ivec2 ipos = ivec2(gl_GlobalInvocationID);
+  if(any(greaterThanEqual(ipos, imageSize(img_out)))) return;
+
+  vec3 e0 = texelFetch(img_in, ipos, 0).rgb;
+  vec3 acc = vec3(0.0);
+  acc += prep.w[0].rgb  * max(texelFetch(img_b0,  ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[1].rgb  * max(texelFetch(img_b1,  ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[2].rgb  * max(texelFetch(img_b2,  ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[3].rgb  * max(texelFetch(img_b3,  ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[4].rgb  * max(texelFetch(img_b4,  ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[5].rgb  * max(texelFetch(img_b5,  ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[6].rgb  * max(texelFetch(img_b6,  ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[7].rgb  * max(texelFetch(img_b7,  ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[8].rgb  * max(texelFetch(img_b8,  ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[9].rgb  * max(texelFetch(img_b9,  ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[10].rgb * max(texelFetch(img_b10, ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[11].rgb * max(texelFetch(img_b11, ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[12].rgb * max(texelFetch(img_b12, ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[13].rgb * max(texelFetch(img_b13, ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[14].rgb * max(texelFetch(img_b14, ipos, 0).rgb, vec3(0.0));
+  acc += prep.w[15].rgb * max(texelFetch(img_b15, ipos, 0).rgb, vec3(0.0));
+
+  imageStore(img_out, ipos, vec4(mix(e0, acc, prep.meta.x), 1.0));
+}

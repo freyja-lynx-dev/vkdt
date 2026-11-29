@@ -1,0 +1,13 @@
+family:combo:glimmerglass:black pro-mist:pro-mist:cinebloom
+strength:slider:0.0:2.0
+scale:slider:0.1:4.0
+warmth:slider:-1.5:1.5
+---
+core int:slider:0.0:3.0
+core sz:slider:0.1:4.0
+halo int:slider:0.0:3.0
+halo sz:slider:0.1:4.0
+blm int:slider:0.0:3.0
+blm sz:slider:0.1:4.0
+---
+frame mm:slider:10.0:120.0
