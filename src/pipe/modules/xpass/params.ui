@@ -1,0 +1,12 @@
+preset:combo:custom:ortho 580nm:ortho 550nm:hoya x0 (yel-grn):hoya x1 (green):hoya y2 (yellow):hoya ya3 (orange):hoya r1 (red):blue #47:sodium notch
+group:preset:0
+type:combo:bandpass:shortpass:longpass:notch
+lo nm:slider:380.0:780.0
+hi nm:slider:380.0:780.0
+lo roll:slider:1.0:100.0
+hi roll:slider:1.0:100.0
+floor:slider:0.0:0.5
+group:-1:-1
+---
+strength:slider:0.0:1.0
+comp:slider:0.0:1.0

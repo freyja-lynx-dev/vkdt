@@ -1,0 +1,9 @@
+preset:int:1:0
+type:int:1:0
+lo nm:float:1:400.0
+hi nm:float:1:580.0
+lo roll:float:1:15.0
+hi roll:float:1:18.0
+floor:float:1:0.0
+strength:float:1:1.0
+comp:float:1:1.0

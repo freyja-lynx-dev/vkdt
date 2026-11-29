@@ -1,0 +1,122 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "shared.glsl"
+#include "shared/upsample.glsl"
+#include "../rt/colour.glsl"
+#include "constants.h"
+
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 1) uniform params_t
+{
+  int   preset;
+  int   type;
+  float lo_nm;
+  float hi_nm;
+  float lo_roll;
+  float hi_roll;
+  float floor_val;
+  float strength;
+  float comp;
+} params;
+
+layout(set = 1, binding = 0) uniform sampler2D img_spectra;
+layout(set = 1, binding = 1, std430) buffer buf_prep_t
+{
+  vec4 fac_x[XPASS_NUM_GROUPS];
+  vec4 fac_y[XPASS_NUM_GROUPS];
+  vec4 fac_z[XPASS_NUM_GROUPS];
+} prep;
+
+float edge_step(float wl, float center, float width)
+{
+  return 0.5 * (1.0 + tanh(1.2028 * (wl - center) / max(width, 1.0)));
+}
+
+void resolve_filter(out int ftype, out float lo_nm, out float hi_nm,
+                    out float lo_roll, out float hi_roll, out float flr)
+{
+  ftype   = clamp(params.type, 0, 3);
+  lo_nm   = params.lo_nm;
+  hi_nm   = params.hi_nm;
+  lo_roll = params.lo_roll;
+  hi_roll = params.hi_roll;
+  flr     = params.floor_val;
+
+  if(params.preset == 1)      { ftype = 1; hi_nm = 580.0; hi_roll = 18.0; flr = 0.0; }
+  else if(params.preset == 2) { ftype = 1; hi_nm = 550.0; hi_roll = 15.0; flr = 0.0; }
+  else if(params.preset == 3) { ftype = 0; lo_nm = 485.0; hi_nm = 615.0; lo_roll = 28.0; hi_roll = 28.0; flr = 0.08; }
+  else if(params.preset == 4) { ftype = 0; lo_nm = 490.0; hi_nm = 585.0; lo_roll = 22.0; hi_roll = 22.0; flr = 0.04; }
+  else if(params.preset == 5) { ftype = 2; lo_nm = 490.0; lo_roll = 14.0; flr = 0.0; }
+  else if(params.preset == 6) { ftype = 2; lo_nm = 555.0; lo_roll = 14.0; flr = 0.0; }
+  else if(params.preset == 7) { ftype = 2; lo_nm = 600.0; lo_roll = 12.0; flr = 0.0; }
+  else if(params.preset == 8) { ftype = 0; lo_nm = 400.0; hi_nm = 500.0; lo_roll = 18.0; hi_roll = 18.0; flr = 0.0; }
+  else if(params.preset == 9) { ftype = 3; lo_nm = 570.0; hi_nm = 605.0; lo_roll = 8.0;  hi_roll = 8.0;  flr = 0.0; }
+}
+
+float eval_transmittance(float wl, int ftype, float lo_nm, float hi_nm,
+                         float lo_roll, float hi_roll, float flr)
+{
+  float hp = edge_step(wl, lo_nm, lo_roll);
+  float lp = 1.0 - edge_step(wl, hi_nm, hi_roll);
+  float t_raw = 1.0;
+  if(ftype == 0)      t_raw = hp * lp;
+  else if(ftype == 1) t_raw = lp;
+  else if(ftype == 2) t_raw = hp;
+  else                t_raw = 1.0 - hp * lp;
+
+  float f = clamp(flr, 0.0, 1.0);
+  float t_filt = f + (1.0 - f) * t_raw;
+  return 1.0 - clamp(params.strength, 0.0, 1.0) * (1.0 - t_filt);
+}
+
+void main()
+{
+  int ftype;
+  float lo_nm, hi_nm, lo_roll, hi_roll, flr;
+  resolve_filter(ftype, lo_nm, hi_nm, lo_roll, hi_roll, flr);
+
+  vec3 d65_xyz = matrix_rec2020_to_xyz * vec3(1.0);
+  vec4 coeff_w = fetch_coeff(img_spectra, d65_xyz);
+
+  float trans[XPASS_NUM_BANDS];
+  vec3 xyz_unfilt = vec3(0.0);
+  vec3 xyz_filt   = vec3(0.0);
+
+  for(int i = 0; i < XPASS_NUM_BANDS; i++)
+  {
+    float wl = 380.0 + 10.0 * float(i);
+    float w_spd = sigmoid_eval(coeff_w, wl);
+    vec3 cmf = cmf_1931(wl);
+    float T = eval_transmittance(wl, ftype, lo_nm, hi_nm, lo_roll, hi_roll, flr);
+    trans[i] = T;
+    xyz_unfilt += w_spd * cmf;
+    xyz_filt   += w_spd * T * cmf;
+  }
+
+  vec3 norm = d65_xyz / max(xyz_unfilt, vec3(1e-6));
+  float ff = xyz_unfilt.y / max(xyz_filt.y, 1e-4);
+  float gain = mix(1.0, ff, clamp(params.comp, 0.0, 1.0));
+
+  for(int g = 0; g < XPASS_NUM_GROUPS; g++)
+  {
+    vec4 fx = vec4(0.0);
+    vec4 fy = vec4(0.0);
+    vec4 fz = vec4(0.0);
+    for(int c = 0; c < 4; c++)
+    {
+      int idx = 4 * g + c;
+      if(idx < XPASS_NUM_BANDS)
+      {
+        float wl = 380.0 + 10.0 * float(idx);
+        vec3 w = cmf_1931(wl) * norm * trans[idx] * gain;
+        fx[c] = w.x;
+        fy[c] = w.y;
+        fz[c] = w.z;
+      }
+    }
+    prep.fac_x[g] = fx;
+    prep.fac_y[g] = fy;
+    prep.fac_z[g] = fz;
+  }
+}

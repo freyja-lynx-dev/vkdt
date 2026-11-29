@@ -1,0 +1,59 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "shared.glsl"
+#include "shared/upsample.glsl"
+#include "constants.h"
+
+layout(local_size_x = DT_LOCAL_SIZE_X, local_size_y = DT_LOCAL_SIZE_Y, local_size_z = 1) in;
+
+layout(set = 1, binding = 0) uniform sampler2D img_in;
+layout(set = 1, binding = 1) uniform writeonly image2D img_out;
+layout(set = 1, binding = 2) uniform sampler2D img_spectra;
+layout(set = 1, binding = 3, std430) readonly buffer buf_prep_t
+{
+  vec4 fac_x[XPASS_NUM_GROUPS];
+  vec4 fac_y[XPASS_NUM_GROUPS];
+  vec4 fac_z[XPASS_NUM_GROUPS];
+} prep;
+
+const vec4 lambda_arr[10] = vec4[](
+  vec4(380.0, 390.0, 400.0, 410.0),
+  vec4(420.0, 430.0, 440.0, 450.0),
+  vec4(460.0, 470.0, 480.0, 490.0),
+  vec4(500.0, 510.0, 520.0, 530.0),
+  vec4(540.0, 550.0, 560.0, 570.0),
+  vec4(580.0, 590.0, 600.0, 610.0),
+  vec4(620.0, 630.0, 640.0, 650.0),
+  vec4(660.0, 670.0, 680.0, 690.0),
+  vec4(700.0, 710.0, 720.0, 730.0),
+  vec4(740.0, 750.0, 760.0, 770.0)
+);
+
+void main()
+{
+  ivec2 ipos = ivec2(gl_GlobalInvocationID);
+  if(any(greaterThanEqual(ipos, imageSize(img_out)))) return;
+
+  vec3 rgb_in = max(texelFetch(img_in, ipos, 0).rgb, vec3(0.0));
+  if(dot(rgb_in, vec3(1.0)) <= 1e-7)
+  {
+    imageStore(img_out, ipos, vec4(0.0, 0.0, 0.0, 1.0));
+    return;
+  }
+
+  vec4 coeff = fetch_coeff(img_spectra, matrix_rec2020_to_xyz * max(rgb_in, vec3(1e-6)));
+  vec3 xyz = vec3(0.0);
+
+  for(int i = 0; i < 10; i++)
+  {
+    vec4 val = sigmoid_eval(coeff, lambda_arr[i]);
+    xyz.x += dot(val, prep.fac_x[i]);
+    xyz.y += dot(val, prep.fac_y[i]);
+    xyz.z += dot(val, prep.fac_z[i]);
+  }
+  float val40 = sigmoid_eval(coeff, 780.0);
+  xyz += val40 * vec3(prep.fac_x[10].x, prep.fac_y[10].x, prep.fac_z[10].x);
+
+  vec3 rgb_out = max(matrix_xyz_to_rec2020 * xyz, vec3(0.0));
+  imageStore(img_out, ipos, vec4(rgb_out, 1.0));
+}
