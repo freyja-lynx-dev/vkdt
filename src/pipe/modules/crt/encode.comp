@@ -1,0 +1,168 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "shared.glsl"
+#include "matrices.h"
+#include "constants.h"
+
+layout(local_size_x = DT_LOCAL_SIZE_X, local_size_y = DT_LOCAL_SIZE_Y, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 1) uniform params_t
+{
+  int   preset;
+  float strength;
+  int   tabs;
+  float ntsc;
+  float comb;
+  float luma_bw;
+  float chrm_bw;
+  float ringing;
+  float rf_noise;
+  float jitter;
+  float lines;
+  float scan_str;
+  float beam_blm;
+  float conv;
+  float curv;
+  float gamma;
+  int   mask;
+  float mask_str;
+  float mask_sc;
+  float phosphor;
+  float black;
+  float hal_amt;
+  float hal_sz;
+  float vignette;
+} params;
+
+layout(set = 1, binding = 0) uniform sampler2D img_in;
+layout(set = 1, binding = 1) uniform writeonly image2D img_out;
+
+// SMPTE-170M RGB <-> YIQ (GLSL column-major)
+const mat3 M_RGB_TO_YIQ = mat3(
+   0.2990,  0.5959,  0.2115,
+   0.5870, -0.2746, -0.5227,
+   0.1140, -0.3213,  0.3112
+);
+
+vec3 spow3(vec3 v, float p)
+{
+  return sign(v) * pow(max(abs(v), vec3(1e-7)), vec3(p));
+}
+
+float hash12(vec2 p)
+{
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+vec3 sample_yiq(vec2 uv)
+{
+  vec3 rgb2020 = textureLod(img_in, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rgb;
+  vec3 rgb709  = matrix_rec2020_to_rec709 * rgb2020;
+  vec3 enc     = spow3(rgb709, 1.0 / 2.2);
+  return M_RGB_TO_YIQ * enc;
+}
+
+void main()
+{
+  ivec2 ipos = ivec2(gl_GlobalInvocationID);
+  ivec2 sz   = imageSize(img_out);
+  if(any(greaterThanEqual(ipos, sz))) return;
+
+  vec2  uv        = (vec2(ipos) + 0.5) / vec2(sz);
+  float s         = clamp(params.strength, 0.0, 1.0);
+  float eff_ntsc  = params.ntsc * s;
+  float eff_luma  = mix(1.0, params.luma_bw, s);
+  float eff_chrm  = mix(1.0, params.chrm_bw, s);
+  float eff_noise = params.rf_noise * s;
+  float eff_jit   = params.jitter * s;
+
+  float aspect    = float(sz.x) / max(float(sz.y), 1.0);
+  float eff_lines = (params.lines >= 60.0) ? params.lines : 480.0;
+  float v_line    = floor(uv.y * eff_lines);
+  float f_sc      = min(120.0 * aspect, float(sz.x) / 4.5);
+
+  // Per-line horizontal sync wobble + bottom-edge VHS head-switching tear.
+  float dx_sync = 0.0;
+  float hs_tear = 0.0;
+  if(eff_jit > 0.0)
+  {
+    float h_line = hash12(vec2(v_line, 17.3)) - 0.5;
+    float h_band = hash12(vec2(floor(v_line * 0.125), 5.1)) - 0.5;
+    dx_sync = eff_jit * (0.0020 * h_line + 0.0018 * h_band);
+
+    float hs = smoothstep(0.958, 0.996, uv.y);
+    if(hs > 0.0)
+    {
+      float h_hs = hash12(vec2(v_line, 91.7)) - 0.42;
+      hs_tear = hs * eff_jit * (0.022 * hs + 0.012 * h_hs);
+    }
+  }
+
+  vec2 uv_base = vec2(uv.x + dx_sync + hs_tear, uv.y);
+
+  // 1D horizontal low-pass filtering in YIQ space (in resolution-independent subcarrier units).
+  float y_sig = max(0.001, (1.0 - eff_luma) * 2.2);
+  float c_sig = max(0.001, (1.0 - eff_chrm) * 3.4);
+  float step_u = 0.25 / max(f_sc, 1.0);
+  // VHS / analog chroma tends to lag slightly rightward after luminance.
+  float c_lag  = (1.0 - eff_chrm) * step_u * 2.2;
+
+  float y_acc = 0.0, wy_sum = 0.0;
+  vec2  iq_acc = vec2(0.0);
+  float wc_sum = 0.0;
+
+  for(int k = -4; k <= 4; k++)
+  {
+    float fk = float(k);
+    float wy = exp(-0.5 * (fk * fk) / (y_sig * y_sig));
+    float wc = exp(-0.5 * (fk * fk) / (c_sig * c_sig));
+
+    vec3 yiq_y = sample_yiq(vec2(uv_base.x + fk * step_u, uv_base.y));
+    vec3 yiq_c = (abs(c_lag) > 1e-6)
+      ? sample_yiq(vec2(uv_base.x + fk * step_u * 1.4 - c_lag, uv_base.y))
+      : yiq_y;
+
+    y_acc  += wy * yiq_y.x;
+    wy_sum += wy;
+    iq_acc += wc * yiq_c.yz;
+    wc_sum += wc;
+  }
+
+  float Y = y_acc / max(wy_sum, 1e-6);
+  vec2  IQ = iq_acc / max(wc_sum, 1e-6);
+
+  // Virtual-grid RF snow, chroma phase jitter, and sparse horizontal dropouts.
+  float rf_delta_s = 0.0;
+  if(eff_noise > 0.0)
+  {
+    float gx = floor(uv.x * f_sc * 4.0);
+    float n1 = hash12(vec2(gx, v_line)) - 0.5;
+    float n2 = hash12(vec2(gx * 0.37 + 13.0, v_line + 71.0)) - 0.5;
+    float g_noise = (n1 + n2) * 0.5;
+
+    float hs_zone = smoothstep(0.958, 0.996, uv.y);
+    rf_delta_s = eff_noise * (0.22 * g_noise + 0.18 * hs_zone * n1);
+
+    // Sparse horizontal RF tape dropout streaks.
+    float line_drop = step(0.988 - 0.025 * eff_noise, hash12(vec2(v_line, 43.9)));
+    float streak_pos = hash12(vec2(v_line, 113.1));
+    float streak_mask = line_drop * smoothstep(0.06, 0.0, abs(uv.x - streak_pos));
+    rf_delta_s += streak_mask * eff_noise * 0.45 * sign(hash12(vec2(v_line, 7.7)) - 0.35);
+
+    // Subtle chroma phase noise along lines.
+    float c_ang = eff_noise * 0.35 * (hash12(vec2(floor(uv.x * 32.0), v_line + 19.0)) - 0.5);
+    float cs = cos(c_ang), sn = sin(c_ang);
+    IQ = vec2(IQ.x * cs - IQ.y * sn, IQ.x * sn + IQ.y * cs);
+  }
+
+  // Subcarrier phase flips 180 degrees every virtual scanline.
+  float phi = 2.0 * M_PI * (f_sc * uv.x + 0.5 * mod(v_line, 2.0));
+  float S   = Y + IQ.x * cos(phi) + IQ.y * sin(phi) + rf_delta_s;
+
+  // Also inject a proportional share into Y so RF snow still shows if ntsc == 0.
+  float Y_clean = Y + rf_delta_s * (1.0 - eff_ntsc);
+
+  imageStore(img_out, ipos, vec4(S, Y_clean, IQ.x, IQ.y));
+}

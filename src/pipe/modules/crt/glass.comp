@@ -1,0 +1,67 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "shared.glsl"
+#include "constants.h"
+
+layout(local_size_x = DT_LOCAL_SIZE_X, local_size_y = DT_LOCAL_SIZE_Y, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 1) uniform params_t
+{
+  int   preset;
+  float strength;
+  int   tabs;
+  float ntsc;
+  float comb;
+  float luma_bw;
+  float chrm_bw;
+  float ringing;
+  float rf_noise;
+  float jitter;
+  float lines;
+  float scan_str;
+  float beam_blm;
+  float conv;
+  float curv;
+  float gamma;
+  int   mask;
+  float mask_str;
+  float mask_sc;
+  float phosphor;
+  float black;
+  float hal_amt;
+  float hal_sz;
+  float vignette;
+} params;
+
+layout(set = 1, binding = 0) uniform sampler2D img_tube;
+layout(set = 1, binding = 1) uniform writeonly image2D img_out;
+layout(set = 1, binding = 2) uniform sampler2D img_b0;
+layout(set = 1, binding = 3) uniform sampler2D img_b1;
+layout(set = 1, binding = 4) uniform sampler2D img_b2;
+
+void main()
+{
+  ivec2 ipos = ivec2(gl_GlobalInvocationID);
+  if(any(greaterThanEqual(ipos, imageSize(img_out)))) return;
+
+  vec3  base    = texelFetch(img_tube, ipos, 0).rgb;
+  vec3  b0      = max(texelFetch(img_b0, ipos, 0).rgb, vec3(0.0));
+  vec3  b1      = max(texelFetch(img_b1, ipos, 0).rgb, vec3(0.0));
+  vec3  b2      = max(texelFetch(img_b2, ipos, 0).rgb, vec3(0.0));
+
+  float eff_hal = clamp(params.hal_amt * clamp(params.strength, 0.0, 1.0), 0.0, 2.0);
+
+  // Combine tight phosphor scatter, mid faceplate glow, and wide glass TIR halation.
+  vec3  tir_tint = vec3(1.03, 1.00, 0.96);
+  vec3  halo     = 0.52 * b0 + 0.33 * b1 + 0.15 * b2 * tir_tint;
+
+  float scatter  = clamp(eff_hal * 0.24, 0.0, 0.60);
+  vec3  diff     = mix(base, halo, scatter);
+
+  // Softly highlight-weighted luminous bloom on top of phosphor glow.
+  float h_lum    = dot(halo, vec3(0.2627, 0.6780, 0.0593));
+  float hl_w     = smoothstep(0.08, 0.95, h_lum);
+  vec3  add_glow = eff_hal * 0.22 * mix(0.25, 1.0, hl_w) * (0.45 * b0 + 0.38 * b1 + 0.17 * b2 * tir_tint);
+
+  imageStore(img_out, ipos, vec4(diff + add_glow, 1.0));
+}

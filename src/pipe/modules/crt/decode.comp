@@ -1,0 +1,126 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "shared.glsl"
+#include "matrices.h"
+#include "constants.h"
+
+layout(local_size_x = DT_LOCAL_SIZE_X, local_size_y = DT_LOCAL_SIZE_Y, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 1) uniform params_t
+{
+  int   preset;
+  float strength;
+  int   tabs;
+  float ntsc;
+  float comb;
+  float luma_bw;
+  float chrm_bw;
+  float ringing;
+  float rf_noise;
+  float jitter;
+  float lines;
+  float scan_str;
+  float beam_blm;
+  float conv;
+  float curv;
+  float gamma;
+  int   mask;
+  float mask_str;
+  float mask_sc;
+  float phosphor;
+  float black;
+  float hal_amt;
+  float hal_sz;
+  float vignette;
+} params;
+
+layout(set = 1, binding = 0) uniform sampler2D img_in;
+layout(set = 1, binding = 1) uniform writeonly image2D img_out;
+
+// SMPTE-170M YIQ -> RGB (GLSL column-major)
+const mat3 M_YIQ_TO_RGB = mat3(
+   1.0000,  1.0000,  1.0000,
+   0.9563, -0.2721, -1.1070,
+   0.6210, -0.6474,  1.7046
+);
+
+vec3 spow3(vec3 v, float p)
+{
+  return sign(v) * pow(max(abs(v), vec3(1e-7)), vec3(p));
+}
+
+void main()
+{
+  ivec2 ipos = ivec2(gl_GlobalInvocationID);
+  ivec2 sz   = imageSize(img_out);
+  if(any(greaterThanEqual(ipos, sz))) return;
+
+  vec2  uv        = (vec2(ipos) + 0.5) / vec2(sz);
+  float s         = clamp(params.strength, 0.0, 1.0);
+  float eff_ntsc  = params.ntsc * s;
+  float eff_ring  = params.ringing * s;
+  float comb_w    = clamp(params.comb, 0.0, 1.0);
+
+  float aspect    = float(sz.x) / max(float(sz.y), 1.0);
+  float eff_lines = (params.lines >= 60.0) ? params.lines : 480.0;
+  float v_line    = floor(uv.y * eff_lines);
+  float f_sc      = min(120.0 * aspect, float(sz.x) / 4.5);
+  float phi       = 2.0 * M_PI * (f_sc * uv.x + 0.5 * mod(v_line, 2.0));
+
+  vec4 enc_center = texelFetch(img_in, ipos, 0);
+  vec3 yiq_clean  = enc_center.gba;
+  vec3 yiq        = yiq_clean;
+
+  // 7-tap Bartlett quadrature NTSC demodulator with 2D line comb filter.
+  if(eff_ntsc > 0.0)
+  {
+    const float bw[7] = float[](1.0/16.0, 2.0/16.0, 3.0/16.0, 4.0/16.0, 3.0/16.0, 2.0/16.0, 1.0/16.0);
+    float du      = 0.25 / max(f_sc, 1.0);
+    float dy_line = 1.0 / eff_lines;
+
+    float y_dec = 0.0;
+    float i_dec = 0.0;
+    float q_dec = 0.0;
+
+    for(int k = -3; k <= 3; k++)
+    {
+      float fk = float(k);
+      float w  = bw[k + 3];
+      float u  = clamp(uv.x + fk * du, 0.0, 1.0);
+
+      float s_curr = textureLod(img_in, vec2(u, uv.y), 0.0).r;
+      float s_prev = (comb_w > 0.0)
+        ? textureLod(img_in, vec2(u, clamp(uv.y - dy_line, 0.0, 1.0)), 0.0).r
+        : s_curr;
+
+      float s_y = mix(s_curr, 0.5 * (s_curr + s_prev), comb_w);
+      float s_c = mix(s_curr, 0.5 * (s_curr - s_prev), comb_w);
+
+      float pk = phi + fk * (0.5 * M_PI);
+      y_dec += w * s_y;
+      i_dec += 2.0 * w * s_c * cos(pk);
+      q_dec += 2.0 * w * s_c * sin(pk);
+    }
+
+    yiq = mix(yiq_clean, vec3(y_dec, i_dec, q_dec), eff_ntsc);
+  }
+
+  // Causal left-to-right analog overshoot / ringing along the horizontal scan direction.
+  if(eff_ring > 0.0)
+  {
+    float step_r = 0.35 / max(f_sc, 1.0);
+    vec3 y0 = enc_center.gba;
+    vec3 y1 = textureLod(img_in, vec2(clamp(uv.x - 1.0 * step_r, 0.0, 1.0), uv.y), 0.0).gba;
+    vec3 y2 = textureLod(img_in, vec2(clamp(uv.x - 2.0 * step_r, 0.0, 1.0), uv.y), 0.0).gba;
+    vec3 y3 = textureLod(img_in, vec2(clamp(uv.x - 3.0 * step_r, 0.0, 1.0), uv.y), 0.0).gba;
+
+    vec3 ring_delta = 0.52 * (y0 - y1) - 0.28 * (y1 - y2) + 0.13 * (y2 - y3);
+    yiq.x  += eff_ring * ring_delta.x;
+    yiq.yz += eff_ring * 0.45 * ring_delta.yz;
+  }
+
+  vec3 rgb709_g = M_YIQ_TO_RGB * yiq;
+  vec3 rgb709   = spow3(rgb709_g, 2.2);
+  vec3 rgb2020  = matrix_rec709_to_rec2020 * rgb709;
+  imageStore(img_out, ipos, vec4(rgb2020, 1.0));
+}

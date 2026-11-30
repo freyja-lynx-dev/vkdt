@@ -1,0 +1,219 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "shared.glsl"
+#include "matrices.h"
+#include "constants.h"
+
+layout(local_size_x = DT_LOCAL_SIZE_X, local_size_y = DT_LOCAL_SIZE_Y, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 1) uniform params_t
+{
+  int   preset;
+  float strength;
+  int   tabs;
+  float ntsc;
+  float comb;
+  float luma_bw;
+  float chrm_bw;
+  float ringing;
+  float rf_noise;
+  float jitter;
+  float lines;
+  float scan_str;
+  float beam_blm;
+  float conv;
+  float curv;
+  float gamma;
+  int   mask;
+  float mask_str;
+  float mask_sc;
+  float phosphor;
+  float black;
+  float hal_amt;
+  float hal_sz;
+  float vignette;
+} params;
+
+layout(set = 1, binding = 0) uniform sampler2D img_in;
+layout(set = 1, binding = 1) uniform writeonly image2D img_out;
+
+// SMPTE-C (RP 145) P22 phosphor primaries -> linear Rec.709 (GLSL column-major, row sums = 1.0).
+const mat3 M_P22_TO_REC709 = mat3(
+   0.9395421,  0.0177722, -0.0016216,
+   0.0501814,  0.9657929, -0.0043697,
+   0.0102766,  0.0164349,  1.0059913
+);
+
+float spow(float v, float p)
+{
+  return sign(v) * pow(max(abs(v), 1e-7), p);
+}
+
+vec3 spow3(vec3 v, float p)
+{
+  return sign(v) * pow(max(abs(v), vec3(1e-7)), vec3(p));
+}
+
+float sample_channel_709(vec2 uv, int ch, float gamma_ratio)
+{
+  vec3 rgb2020 = textureLod(img_in, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rgb;
+  vec3 rgb709  = matrix_rec2020_to_rec709 * rgb2020;
+  float v = rgb709[ch];
+  return spow(v, gamma_ratio);
+}
+
+// Virtual scanlines with brightness-dependent beam widening and analytical band-limiting.
+float sample_scan_channel(vec2 uv, int ch, ivec2 sz, float eff_scan, float beam_blm, float gamma_ratio)
+{
+  float direct = sample_channel_709(uv, ch, gamma_ratio);
+  if(params.lines < 60.0 || eff_scan <= 0.0001)
+    return direct;
+
+  float dp_y = params.lines / max(float(sz.y), 1.0);
+  // Smoothly blend to continuous sampling if pixel spacing approaches/exceeds scanline Nyquist.
+  float nyq_fade = 1.0 - smoothstep(0.35, 0.58, dp_y);
+  if(nyq_fade <= 0.001)
+    return direct;
+
+  float sy     = uv.y * params.lines;
+  float base_l = floor(sy);
+  float sig_min = mix(0.46, 0.21, eff_scan);
+  float sig_max = mix(0.48, 0.54 + 0.22 * beam_blm, eff_scan);
+  // Reference midtone Gaussian integral preserves mid-gray exposure across scanline depth.
+  float sig_mid = mix(sig_min, sig_max, 0.42);
+  float sig_mid_eff = sqrt(sig_mid * sig_mid + 0.25 * dp_y * dp_y);
+  float norm_ref = sqrt(2.0 * M_PI) * sig_mid_eff;
+
+  float acc = 0.0;
+  for(int k = -1; k <= 1; k++)
+  {
+    float lc  = base_l + float(k) + 0.5;
+    float yc  = clamp(lc / params.lines, 0.0, 1.0);
+    float s_k = sample_channel_709(vec2(uv.x, yc), ch, gamma_ratio);
+    float d   = sy - lc;
+
+    float drive = clamp(pow(max(s_k, 0.0), 0.5) * (0.65 + 0.90 * beam_blm), 0.0, 1.0);
+    float sig   = mix(sig_min, sig_max, drive);
+    float sig_e = sqrt(sig * sig + 0.25 * dp_y * dp_y);
+    float g     = exp(-0.5 * (d * d) / (sig_e * sig_e));
+    acc += s_k * (g / norm_ref);
+  }
+
+  return mix(direct, acc, nyq_fade);
+}
+
+void main()
+{
+  ivec2 ipos = ivec2(gl_GlobalInvocationID);
+  ivec2 sz   = imageSize(img_out);
+  if(any(greaterThanEqual(ipos, sz))) return;
+
+  vec2  uv        = (vec2(ipos) + 0.5) / vec2(sz);
+  float s         = clamp(params.strength, 0.0, 1.0);
+  float eff_curv  = params.curv * s;
+  float eff_conv  = params.conv * s;
+  float eff_scan  = params.scan_str * s;
+  float eff_mask  = params.mask_str * s;
+  float eff_phos  = params.phosphor * s;
+  float eff_vig   = params.vignette * s;
+  float eff_black = params.black * s;
+  float gamma_rat = mix(1.0, params.gamma / 2.2, s);
+
+  float aspect    = float(sz.x) / max(float(sz.y), 1.0);
+
+  // Gentle barrel tube curvature in [-1, 1]^2.
+  float k = eff_curv * 0.50;
+  vec2 p = uv * 2.0 - 1.0;
+  vec2 q = p * (1.0 + k * vec2(p.y * p.y * 0.65 + p.x * p.x * 0.35,
+                               p.x * p.x * 0.65 + p.y * p.y * 0.35))
+             / (1.0 + k * 0.35);
+  vec2 wuv = q * 0.5 + 0.5;
+
+  // Rounded glass bezel SDF when curvature is active.
+  float bezel = 1.0;
+  if(eff_curv > 0.0001)
+  {
+    float cr = mix(0.005, 0.065, clamp(eff_curv / 0.45, 0.0, 1.0));
+    vec2  b  = vec2(1.0) - vec2(cr);
+    vec2  d  = abs(q) - b;
+    float sdf = length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0) - cr;
+    float aa  = 2.2 / max(float(min(sz.x, sz.y)), 1.0);
+    bezel = 1.0 - smoothstep(-aa, aa, sdf);
+  }
+  if(bezel <= 0.0001)
+  {
+    imageStore(img_out, ipos, vec4(0.0, 0.0, 0.0, 1.0));
+    return;
+  }
+
+  // Static + corner-radial RGB convergence offset (frame-relative).
+  float r2   = dot(q, q);
+  float base = eff_conv * 0.0011;
+  vec2  off_r = vec2(-0.42 * base, -0.10 * base) + q * r2 * (0.55 * base);
+  vec2  off_g = vec2(0.0);
+  vec2  off_b = vec2( 0.42 * base,  0.10 * base) - q * r2 * (0.48 * base);
+
+  float r = sample_scan_channel(wuv + off_r, 0, sz, eff_scan, params.beam_blm, gamma_rat);
+  float g = sample_scan_channel(wuv + off_g, 1, sz, eff_scan, params.beam_blm, gamma_rat);
+  float b = sample_scan_channel(wuv + off_b, 2, sz, eff_scan, params.beam_blm, gamma_rat);
+  vec3 rgb709 = vec3(r, g, b);
+
+  // Band-limited phosphor mask (decoupled from virtual line count; unit average = 1.0).
+  if(params.mask != CRT_MASK_NONE && eff_mask > 0.0001)
+  {
+    const float ref_lines = 480.0;
+    float sc        = max(params.mask_sc, 0.1);
+    float triads_x  = (ref_lines * aspect * 0.72) / sc;
+    float triads_y  = ref_lines / sc;
+
+    float cx = wuv.x * triads_x;
+    float cy = wuv.y * triads_y;
+
+    float fw_x = triads_x / max(float(sz.x), 1.0);
+    float fw_y = triads_y / max(float(sz.y), 1.0);
+    float att_x = exp(-2.0 * M_PI * M_PI * fw_x * fw_x);
+    float att_y = exp(-2.0 * M_PI * M_PI * fw_y * fw_y);
+
+    vec3 mrgb = vec3(1.0);
+    if(params.mask == CRT_MASK_APERTURE)
+    {
+      vec3 phase = vec3(0.0, 1.0/3.0, 2.0/3.0);
+      mrgb = 1.0 + 0.58 * att_x * cos(2.0 * M_PI * (cx - phase));
+    }
+    else if(params.mask == CRT_MASK_SLOT)
+    {
+      vec3 phase = vec3(0.0, 1.0/3.0, 2.0/3.0);
+      vec3 horiz = 1.0 + 0.52 * att_x * cos(2.0 * M_PI * (cx - phase));
+      float stag = cy + 0.5 * floor(cx);
+      float vert = 1.0 + 0.34 * att_y * cos(2.0 * M_PI * stag);
+      mrgb = horiz * vert;
+    }
+    else // CRT_MASK_SHADOW
+    {
+      float row_stag = 0.5 * floor(cy);
+      vec3  phase    = vec3(0.0, 1.0/3.0, 2.0/3.0) + row_stag;
+      vec3  hx       = 1.0 + 0.52 * att_x * cos(2.0 * M_PI * (cx - phase));
+      float vy       = 1.0 + 0.42 * att_y * cos(2.0 * M_PI * cy);
+      mrgb = hx * vy;
+    }
+
+    rgb709 *= mix(vec3(1.0), max(mrgb, vec3(0.05)), eff_mask);
+  }
+
+  // P22 / SMPTE-C phosphor colorimetry + subtle saturation feel.
+  if(eff_phos > 0.0)
+  {
+    vec3 p22 = M_P22_TO_REC709 * rgb709;
+    float lum = dot(p22, vec3(0.2126, 0.7152, 0.0722));
+    p22 = mix(vec3(lum), p22, 1.08);
+    rgb709 = mix(rgb709, p22, eff_phos);
+  }
+
+  // Curved glass vignette + ambient glass room reflection floor + bezel.
+  float vig = 1.0 - clamp(eff_vig * 0.28 * r2, 0.0, 0.85);
+  rgb709 = rgb709 * vig + vec3(eff_black);
+  rgb709 *= bezel;
+
+  vec3 rgb2020 = matrix_rec709_to_rec2020 * rgb709;
+  imageStore(img_out, ipos, vec4(rgb2020, 1.0));
+}

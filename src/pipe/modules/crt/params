@@ -1,0 +1,24 @@
+preset:int:1:1
+strength:float:1:1.0
+tabs:int:1:0
+ntsc:float:1:0.0
+comb:float:1:0.8
+luma bw:float:1:0.95
+chrm bw:float:1:0.85
+ringing:float:1:0.05
+rf noise:float:1:0.0
+jitter:float:1:0.0
+lines:float:1:480.0
+scan str:float:1:0.65
+beam blm:float:1:0.45
+conv:float:1:0.35
+curv:float:1:0.02
+gamma:float:1:2.35
+mask:int:1:1
+mask str:float:1:0.45
+mask sc:float:1:1.0
+phosphor:float:1:0.45
+black:float:1:0.002
+hal amt:float:1:0.35
+hal sz:float:1:1.0
+vignette:float:1:0.15
