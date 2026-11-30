@@ -27,3 +27,14 @@ bloom), approximated on the GPU via a 16-tap Gaussian pyramid bank.
 * `blm int` relative weight multiplier for the bloom tail component
 * `blm sz` spatial size multiplier for the bloom tail component
 * `frame mm` long edge of the image frame in millimetres (35.0 for 35mm full frame)
+
+## licence
+
+this module is licensed under the GNU General Public License v3.0 or later
+(`LICENCE.gpl3`), matching upstream
+[spektrafilm](https://github.com/andreavolpato/spektrafilm) by Andrea Volpato.
+
+modifications from upstream `apply_diffusion_filter_um` (`src/spektrafilm/model/diffusion.py`):
+ported to Vulkan compute shaders for `vkdt` by projecting the 9 exponential PSF
+components analytically onto a 16-tap log-spaced Gaussian pyramid bank (`dt_api_blur`)
+via the Maxwell-Boltzmann log-sigma kernel density.

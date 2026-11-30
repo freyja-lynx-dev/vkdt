@@ -45,3 +45,14 @@ and wire `crt -> diffus` (or `crt -> diffus -> filmsim` to capture a CRT through
 * `hal amt` built-in 3-tap glass faceplate phosphor bloom and TIR halation (`0` disables)
 * `hal sz` spatial scale multiplier for the glass halation taps
 * `vignette` edge light falloff across the curved tube faceplate
+
+## licence
+
+this module is licensed under the BSD-2-Clause licence (`LICENCE.bsd2`).
+
+## references
+
+* SMPTE-170M composite NTSC YIQ colour space and SMPTE-C (RP 145) P22 CRT
+  phosphor chromaticities.
+* analog composite signal and head-switching stage concepts informed by
+  [ntsc-rs](https://github.com/valadaptive/ntsc-rs) by `valadaptive`.

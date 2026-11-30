@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BSD-2-Clause
+
 #ifndef CRT_CONSTANTS_H
 #define CRT_CONSTANTS_H
 

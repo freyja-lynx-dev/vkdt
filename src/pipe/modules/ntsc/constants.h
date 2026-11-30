@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Signal pipeline and VHS artifact design inspired by ntsc-rs by valadaptive
+// (https://github.com/valadaptive/ntsc-rs, https://ntsc.rs/).
+
 #ifndef NTSC_CONSTANTS_H
 #define NTSC_CONSTANTS_H
 

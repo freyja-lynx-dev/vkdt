@@ -46,3 +46,18 @@ pair `ntsc -> crt` to view tape playback on a Trinitron or consumer TV, or
 * `c phase` random horizontal chroma phase drift along each scanline
 * `snow` RF static spikes and causal horizontal white/dark dropout comet streaks
 * `seed` deterministic pseudo-random noise seed
+
+## licence
+
+this module is licensed under the BSD-2-Clause licence (`LICENCE.bsd2`).
+
+## acknowledgements
+
+* signal-processing pipeline structure, VHS tape speed profiles, chroma
+  vertical blending, VCR edge sharpening, edge wave, and head-switching
+  concepts are inspired by [ntsc-rs](https://github.com/valadaptive/ntsc-rs)
+  ([ntsc.rs](https://ntsc.rs/)) by `valadaptive` (core `ntscrs` library
+  licensed MIT / ISC / Apache-2.0). all C and GLSL compute shader code here
+  is an independent GPU implementation for `vkdt`.
+* SMPTE-170M YIQ colour space and 4x colour-subcarrier (`14.31818 MHz`)
+  quadrature modulation conventions.

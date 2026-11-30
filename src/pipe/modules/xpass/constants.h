@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-2-Clause
 // Shared C/GLSL constants for spectral optical bandpass/shortpass/longpass/notch filter.
 #define XPASS_NUM_BANDS  41
 #define XPASS_NUM_GROUPS 11

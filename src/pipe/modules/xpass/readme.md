@@ -28,3 +28,15 @@ bandpass tuning.
 * `floor` minimum out-of-band transmittance leakage (`0.0`–`0.5`)
 * `strength` mix between unfiltered input and filtered transmission (`0.0` bypasses)
 * `comp` automatic D65 luminance filter-factor exposure compensation (`0.0`–`1.0`)
+
+## licence
+
+this module is licensed under the BSD-2-Clause licence (`LICENCE.bsd2`).
+
+## references
+
+* spectral upsampling reuses `vkdt`'s `data/spectra-em.lut` and `shared/upsample.glsl`
+  (Wenzel Jakob and Johannes Hanika, "A Low-Dimensional Function Space for Efficient
+  Spectral Upsampling", Eurographics 2019).
+* CIE 1931 2-degree standard observer colour matching functions and CIE D65
+  standard illuminant data.

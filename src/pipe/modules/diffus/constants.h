@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Ported from spektrafilm (apply_diffusion_filter_um) by Andrea Volpato
+// https://github.com/andreavolpato/spektrafilm (GPL-3.0-or-later)
+// Modified 2026: GPU 16-tap Maxwell-Boltzmann Gaussian pyramid port for vkdt.
+//
 // Shared C/GLSL constants for optical diffusion filter (ported from spektrafilm).
 #define DIFFUS_NUM_FAMILIES 4
 #define DIFFUS_NUM_TAPS     16
