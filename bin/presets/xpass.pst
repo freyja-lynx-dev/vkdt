@@ -1,0 +1,11 @@
+# insert 41-band spectral optical filter after colour:01 (default: ortho 580nm).
+# wires data/spectra-em.lut automatically; see src/pipe/modules/xpass/readme.md.
+module:xpass:01
+module:i-lut:spectem
+param:i-lut:spectem:filename:data/spectra-em.lut
+connect:colour:01:output:xpass:01:input
+connect:i-lut:spectem:output:xpass:01:spectra
+connect:xpass:01:output:filmcurv:01:input
+connect:xpass:01:output:filmsim:01:input
+connect:xpass:01:output:diffus:01:input
+param:xpass:01:preset:1

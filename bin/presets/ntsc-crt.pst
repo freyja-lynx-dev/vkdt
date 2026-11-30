@@ -1,0 +1,11 @@
+# chain NTSC/VHS tape emulation into a spherical consumer CRT monitor.
+# chains automatically after grade:01 or filmsim:01.
+module:ntsc:01
+module:crt:01
+connect:grade:01:output:ntsc:01:input
+connect:filmsim:01:output:ntsc:01:input
+connect:ntsc:01:output:crt:01:input
+connect:crt:01:output:display:main:input
+connect:crt:01:output:hist:01:input
+param:ntsc:01:preset:2
+param:crt:01:preset:3

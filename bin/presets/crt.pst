@@ -1,0 +1,10 @@
+# append physical RGB CRT monitor emulation before display output.
+# chains automatically after grade:01, filmsim:01, or ntsc:01 if present.
+# see src/pipe/modules/crt/readme.md.
+module:crt:01
+connect:grade:01:output:crt:01:input
+connect:filmsim:01:output:crt:01:input
+connect:ntsc:01:output:crt:01:input
+connect:crt:01:output:display:main:input
+connect:crt:01:output:hist:01:input
+param:crt:01:preset:1
