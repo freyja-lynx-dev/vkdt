@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SELF=$(readlink -f "$0")
+REPO=$(cd "$(dirname "$SELF")/.." && pwd)
+
+BIN=$(basename "$0")
+if [ "$BIN" = "vkdt-nix-run" ]; then
+  BIN=${1:-vkdt}
+  [ $# -gt 0 ] && shift
+fi
+case "$BIN" in
+  vkdt-dev)     BIN="vkdt" ;;
+  vkdt-cli-dev) BIN="vkdt-cli" ;;
+esac
+
+EXE="$REPO/bin/$BIN"
+if [ ! -x "$EXE" ]; then
+  echo "error: $EXE not found or not executable; build with 'make cli' or 'make all' inside nix develop." >&2
+  exit 1
+fi
+
+if [ -z "${VK_DRIVER_FILES:-}" ]; then
+  CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}"
+  CACHE_FILE="$CACHE_DIR/vkdt-nix-mesa"
+  MESA=""
+  if [ -f "$CACHE_FILE" ] && [ ! "$REPO/flake.lock" -nt "$CACHE_FILE" ]; then
+    CACHED=$(cat "$CACHE_FILE")
+    [ -d "$CACHED/share/vulkan/icd.d" ] && MESA="$CACHED"
+  fi
+  if [ -z "$MESA" ]; then
+    MESA=$(nix --extra-experimental-features "nix-command flakes" build \
+      --inputs-from "$REPO" --no-link --print-out-paths "nixpkgs#mesa")
+    mkdir -p "$CACHE_DIR"
+    printf '%s\n' "$MESA" > "$CACHE_FILE"
+  fi
+  ICDS=$(ls "$MESA"/share/vulkan/icd.d/*_icd.x86_64.json 2>/dev/null | grep -v '/lvp_icd\.' | paste -sd: || true)
+  [ -n "$ICDS" ] && export VK_DRIVER_FILES="$ICDS"
+fi
+
+exec "$EXE" "$@"
