@@ -1,0 +1,25 @@
+preset:combo:custom:vhs sp:vhs lp:vhs ep:broadcast:s-video
+strength:slider:0.0:1.0
+tabs:tabs:signal:vhs:noise
+---
+tab:tabs:0
+comp:slider:0.0:1.0
+comb:slider:0.0:1.0
+luma mhz:slider:0.8:4.5
+chrm mhz:slider:0.15:1.5
+ringing:slider:0.0:1.0
+lines:slider:240.0:576.0
+---
+tab:tabs:1
+sharpen:slider:0.0:2.0
+v blend:slider:0.0:1.0
+edge wv:slider:0.0:1.0
+head sw:slider:0.0:1.0
+chrm sat:slider:0.0:2.0
+---
+tab:tabs:2
+y noise:slider:0.0:1.0
+c noise:slider:0.0:1.0
+c phase:slider:0.0:1.0
+snow:slider:0.0:1.0
+seed:slider:0.0:100.0

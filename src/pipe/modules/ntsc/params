@@ -1,0 +1,19 @@
+preset:int:1:1
+strength:float:1:1.0
+tabs:int:1:0
+comp:float:1:0.65
+comb:float:1:0.45
+luma mhz:float:1:2.50
+chrm mhz:float:1:0.48
+ringing:float:1:0.25
+lines:float:1:480.0
+sharpen:float:1:0.55
+v blend:float:1:0.50
+edge wv:float:1:0.15
+head sw:float:1:0.35
+chrm sat:float:1:1.00
+y noise:float:1:0.12
+c noise:float:1:0.25
+c phase:float:1:0.15
+snow:float:1:0.10
+seed:float:1:1.0

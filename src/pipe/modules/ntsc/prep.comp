@@ -1,0 +1,115 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "shared.glsl"
+#include "matrices.h"
+#include "constants.h"
+
+layout(local_size_x = DT_LOCAL_SIZE_X, local_size_y = DT_LOCAL_SIZE_Y, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 1) uniform params_t
+{
+  int   preset;
+  float strength;
+  int   tabs;
+  float comp;
+  float comb;
+  float luma_mhz;
+  float chrm_mhz;
+  float ringing;
+  float lines;
+  float sharpen;
+  float v_blend;
+  float edge_wv;
+  float head_sw;
+  float chrm_sat;
+  float y_noise;
+  float c_noise;
+  float c_phase;
+  float snow;
+  float seed;
+} params;
+
+layout(set = 1, binding = 0) uniform sampler2D img_in;
+layout(set = 1, binding = 1) uniform writeonly image2D img_out;
+
+// SMPTE-170M RGB -> YIQ (GLSL column-major)
+const mat3 M_RGB_TO_YIQ = mat3(
+   0.2990,  0.5959,  0.2115,
+   0.5870, -0.2746, -0.5227,
+   0.1140, -0.3213,  0.3112
+);
+
+vec3 spow3(vec3 v, float p)
+{
+  return sign(v) * pow(max(abs(v), vec3(1e-7)), vec3(p));
+}
+
+float hash12(vec2 p)
+{
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float vnoise1(float x, float seed)
+{
+  float i = floor(x);
+  float f = fract(x);
+  float u = f * f * (3.0 - 2.0 * f);
+  return mix(hash12(vec2(i, seed)), hash12(vec2(i + 1.0, seed)), u) - 0.5;
+}
+
+void main()
+{
+  ivec2 ipos = ivec2(gl_GlobalInvocationID);
+  ivec2 sz   = imageSize(img_out);
+  if(any(greaterThanEqual(ipos, sz))) return;
+
+  vec2  uv   = (vec2(ipos) + 0.5) / vec2(sz);
+  float fy   = float(ipos.y);
+  float seed = params.seed + 13.7;
+
+  // Per-scanline horizontal tracking wave (smooth drift + micro sync jitter).
+  float dx_wave = 0.0;
+  if(params.edge_wv > 0.0)
+  {
+    float n_slow  = vnoise1(fy / 18.0, seed + 1.1);
+    float n_med   = vnoise1(fy / 4.5,  seed + 5.7);
+    float n_line  = hash12(vec2(fy, seed + 19.3)) - 0.5;
+    dx_wave = params.edge_wv * (0.0055 * n_slow + 0.0030 * n_med + 0.0022 * n_line);
+  }
+
+  // Bottom helical-scan VCR head-switching tear & noise mask.
+  float hs_mask = 0.0;
+  float dx_hs   = 0.0;
+  if(params.head_sw > 0.0)
+  {
+    float from_bot = float(sz.y - 1 - ipos.y);
+    float band_h   = 5.0 + 13.0 * params.head_sw;
+    hs_mask = 1.0 - smoothstep(0.0, band_h, from_bot);
+    if(hs_mask > 0.0)
+    {
+      float hs_step = smoothstep(band_h * 0.65, 0.0, from_bot);
+      float h_jit   = hash12(vec2(fy, seed + 83.9)) - 0.45;
+      // Characteristic horizontal pull + ragged switch skew near the bottom edge.
+      dx_hs = params.head_sw * (0.032 * hs_step * hs_step + 0.018 * hs_mask * h_jit);
+    }
+  }
+
+  // Area-averaged 3x3 downsample from full sensor resolution to the 480i virtual raster.
+  vec2 in_sz  = max(vec2(textureSize(img_in, 0)), vec2(1.0));
+  vec2 step_d = (0.33 * (in_sz / vec2(sz))) / in_sz;
+  vec2 base_uv = clamp(vec2(uv.x + dx_wave + dx_hs, uv.y), vec2(0.0), vec2(1.0));
+
+  vec3 rgb2020 = vec3(0.0);
+  for(int dy = -1; dy <= 1; dy++)
+    for(int dx = -1; dx <= 1; dx++)
+      rgb2020 += textureLod(img_in, clamp(base_uv + vec2(dx, dy) * step_d, vec2(0.0), vec2(1.0)), 0.0).rgb;
+  rgb2020 *= (1.0 / 9.0);
+
+  vec3 rgb709 = matrix_rec2020_to_rec709 * rgb2020;
+  vec3 enc    = spow3(rgb709, 1.0 / 2.2);
+  vec3 yiq    = M_RGB_TO_YIQ * enc;
+
+  imageStore(img_out, ipos, vec4(yiq, hs_mask));
+}

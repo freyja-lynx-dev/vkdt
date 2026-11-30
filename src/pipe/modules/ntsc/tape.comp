@@ -1,0 +1,216 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#include "shared.glsl"
+#include "matrices.h"
+#include "constants.h"
+
+layout(local_size_x = 1, local_size_y = DT_LOCAL_SIZE_Y, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 1) uniform params_t
+{
+  int   preset;
+  float strength;
+  int   tabs;
+  float comp;
+  float comb;
+  float luma_mhz;
+  float chrm_mhz;
+  float ringing;
+  float lines;
+  float sharpen;
+  float v_blend;
+  float edge_wv;
+  float head_sw;
+  float chrm_sat;
+  float y_noise;
+  float c_noise;
+  float c_phase;
+  float snow;
+  float seed;
+} params;
+
+layout(set = 1, binding = 0) uniform sampler2D img_in;
+layout(set = 1, binding = 1) uniform writeonly image2D img_out;
+
+// SMPTE-170M YIQ -> RGB (GLSL column-major)
+const mat3 M_YIQ_TO_RGB = mat3(
+   1.0000,  1.0000,  1.0000,
+   0.9563, -0.2721, -1.1070,
+   0.6210, -0.6474,  1.7046
+);
+
+struct Biquad
+{
+  float b0, b1, b2, a1, a2;
+  float z1, z2;
+};
+
+Biquad biquad_lp(float fc_mhz, float Q, float v0)
+{
+  float w  = 2.0 * M_PI * clamp(fc_mhz, 0.06, 0.48 * NTSC_FS_MHZ) / NTSC_FS_MHZ;
+  float sn = sin(w);
+  float cs = cos(w);
+  float al = sn / (2.0 * max(Q, 0.25));
+  float a0 = 1.0 + al;
+
+  Biquad b;
+  b.b0 = ((1.0 - cs) * 0.5) / a0;
+  b.b1 = (1.0 - cs) / a0;
+  b.b2 = b.b0;
+  b.a1 = (-2.0 * cs) / a0;
+  b.a2 = (1.0 - al) / a0;
+  b.z2 = (b.b2 - b.a2) * v0;
+  b.z1 = (1.0 - b.b0) * v0;
+  return b;
+}
+
+float biquad_step(inout Biquad b, float x)
+{
+  float y  = b.b0 * x + b.z1;
+  b.z1 = b.b1 * x - b.a1 * y + b.z2;
+  b.z2 = b.b2 * x - b.a2 * y;
+  return y;
+}
+
+vec3 spow3(vec3 v, float p)
+{
+  return sign(v) * pow(max(abs(v), vec3(1e-7)), vec3(p));
+}
+
+float hash12(vec2 p)
+{
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+// Box-Muller pair of independent unit normal variates
+vec2 randn2(vec2 p1, vec2 p2)
+{
+  float u1 = max(hash12(p1), 1e-6);
+  float u2 = hash12(p2);
+  float r  = sqrt(-2.0 * log(u1));
+  float th = 2.0 * M_PI * u2;
+  return r * vec2(cos(th), sin(th));
+}
+
+void main()
+{
+  ivec2 sz = imageSize(img_out);
+  int   y  = int(gl_GlobalInvocationID.y);
+  if(y >= sz.y) return;
+
+  int y_m1 = max(y - 1, 0);
+  int y_m2 = max(y - 2, 0);
+
+  vec4 c0 = texelFetch(img_in, ivec2(0, y), 0);
+  float sy_ring[4];
+  float i_ring[4];
+  float q_ring[4];
+  for(int k = 0; k < 4; k++)
+  {
+    sy_ring[k] = c0.g;
+    i_ring[k]  = c0.b;
+    q_ring[k]  = c0.a;
+  }
+
+  float comb_w    = clamp(params.comb, 0.0, 1.0);
+  float comp_w    = clamp(params.comp, 0.0, 1.0);
+  float fc_dec    = clamp(params.chrm_mhz * 1.75, 0.25, 1.45);
+  float ring_Q    = mix(0.70710678, 2.25, clamp(params.ringing, 0.0, 1.0));
+  float fc_soft   = clamp(params.luma_mhz * 0.44, 0.32, 1.80);
+
+  Biquad fd_i     = biquad_lp(fc_dec,          0.70710678, c0.b);
+  Biquad fd_q     = biquad_lp(fc_dec,          0.70710678, c0.a);
+  Biquad fy_ring  = biquad_lp(params.luma_mhz, ring_Q,     c0.g);
+  Biquad fy_soft  = biquad_lp(fc_soft,         0.70710678, c0.g);
+
+  // Noise shaping filters: bandwidth-matched luma hiss + low-frequency pastel chroma bands.
+  Biquad fn_y     = biquad_lp(max(params.luma_mhz, 0.8), 0.70710678, 0.0);
+  Biquad fn_i     = biquad_lp(0.18,                      0.70710678, 0.0);
+  Biquad fn_q     = biquad_lp(0.18,                      0.70710678, 0.0);
+  Biquad fn_ph    = biquad_lp(0.22,                      0.70710678, 0.0);
+
+  float seed       = params.seed + 53.1;
+  float y_noise_sc = params.y_noise * 0.075 / sqrt(max(params.luma_mhz / 7.15, 0.08));
+  float c_noise_sc = params.c_noise * 0.30;
+  float ph_sc      = params.c_phase * 0.95;
+
+  for(int x = 0; x < sz.x; x++)
+  {
+    vec4 curr  = texelFetch(img_in, ivec2(x, y),    0);
+    vec4 prev  = texelFetch(img_in, ivec2(x, y_m1), 0);
+    vec4 prev2 = texelFetch(img_in, ivec2(x, y_m2), 0);
+
+    // 4 * f_sc quadrature demodulation with 2D line comb filter.
+    float sy_in = mix(curr.r, 0.5 * (curr.r + prev.r), comb_w);
+    float sc_in = mix(curr.r, 0.5 * (curr.r - prev.r), comb_w);
+
+    int   ph = (x + 2 * (y & 1)) & 3;
+    float c  = (ph == 0) ? 1.0 : ((ph == 2) ? -1.0 : 0.0);
+    float s  = (ph == 1) ? 1.0 : ((ph == 3) ? -1.0 : 0.0);
+
+    int idx = x & 3;
+    sy_ring[idx] = sy_in;
+    i_ring[idx]  = 2.0 * sc_in * c;
+    q_ring[idx]  = 2.0 * sc_in * s;
+
+    float Y_dec = 0.25 * (sy_ring[0] + sy_ring[1] + sy_ring[2] + sy_ring[3]);
+    float I_raw = 0.25 * (i_ring[0]  + i_ring[1]  + i_ring[2]  + i_ring[3]);
+    float Q_raw = 0.25 * (q_ring[0]  + q_ring[1]  + q_ring[2]  + q_ring[3]);
+    float I_dec = biquad_step(fd_i, I_raw);
+    float Q_dec = biquad_step(fd_q, Q_raw);
+
+    float Y = mix(curr.g, Y_dec, comp_w);
+    float I = mix(curr.b, I_dec, comp_w);
+    float Q = mix(curr.a, Q_dec, comp_w);
+
+    // Resonant analog filter ringing + VCR high-frequency edge sharpening.
+    if(params.ringing > 0.0)
+      Y = biquad_step(fy_ring, Y);
+
+    float Y_lo = biquad_step(fy_soft, Y);
+    if(params.sharpen > 0.0)
+      Y += params.sharpen * 0.65 * (Y - Y_lo);
+
+    // 1H/2H vertical chroma delay-line blend (keeps Y crisp vertically while bleeding C downward).
+    if(params.v_blend > 0.0)
+    {
+      vec2 iq_prev = 0.68 * prev.ba + 0.32 * prev2.ba;
+      vec2 iq_mix  = mix(vec2(I, Q), iq_prev, 0.58 * clamp(params.v_blend, 0.0, 1.0));
+      I = iq_mix.x;
+      Q = iq_mix.y;
+    }
+
+    // VHS tape noise: bandwidth-matched luma hiss + wide pastel horizontal chroma streaks.
+    if(params.y_noise > 0.0 || params.c_noise > 0.0 || params.c_phase > 0.0)
+    {
+      vec2 g0 = randn2(vec2(float(x), float(y) + seed), vec2(float(x) + 31.7, float(y) * 1.13 + seed));
+      vec2 g1 = randn2(vec2(float(x) + 7.1, float(y) + 91.3 + seed), vec2(float(x) + 11.3, float(y) * 0.77 + seed));
+
+      if(params.y_noise > 0.0)
+        Y += biquad_step(fn_y, g0.x) * y_noise_sc;
+
+      if(params.c_noise > 0.0)
+      {
+        I += biquad_step(fn_i, g0.y) * c_noise_sc;
+        Q += biquad_step(fn_q, g1.x) * c_noise_sc;
+      }
+
+      if(params.c_phase > 0.0)
+      {
+        float dphi = biquad_step(fn_ph, g1.y) * ph_sc;
+        float cs   = cos(dphi);
+        float sn   = sin(dphi);
+        vec2  iqr  = vec2(I * cs - Q * sn, I * sn + Q * cs);
+        I = iqr.x;
+        Q = iqr.y;
+      }
+    }
+
+    vec3 rgb709_g = M_YIQ_TO_RGB * vec3(Y, I, Q);
+    vec3 rgb709   = spow3(rgb709_g, 2.2);
+    vec3 rgb2020  = matrix_rec709_to_rec2020 * rgb709;
+    imageStore(img_out, ivec2(x, y), vec4(rgb2020, 1.0));
+  }
+}
