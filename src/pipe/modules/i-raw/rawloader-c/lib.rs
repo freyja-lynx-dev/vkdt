@@ -117,6 +117,9 @@ pub unsafe extern "C" fn rl_decode_file(
   let mut len = 0 as usize;
   if let rawler::RawImageData::Integer(ref mut vdat) = image.data
   {
+    if let Some(table) = image.linearization_table.take() {
+      rawler::imgop::raw::apply_linearization_table(vdat, image.width * image.cpp, &table);
+    }
     len = vdat.len();
     (*rawimg).data = vdat.as_mut_ptr() as *mut c_void;
     std::mem::forget(image.data);
