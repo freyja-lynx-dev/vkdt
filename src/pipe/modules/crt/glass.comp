@@ -11,24 +11,22 @@ layout(std140, set = 0, binding = 1) uniform params_t
   int   preset;
   float strength;
   int   tabs;
-  float ntsc;
-  float comb;
-  float luma_bw;
-  float chrm_bw;
-  float ringing;
-  float rf_noise;
-  float jitter;
   float lines;
   float scan_str;
   float beam_blm;
+  float rgb_bw;
   float conv;
-  float curv;
+  float defocus;
   float gamma;
   int   mask;
   float mask_str;
   float mask_sc;
+  float damper;
   float phosphor;
+  float tube_wp;
   float black;
+  int   geom;
+  float curv;
   float hal_amt;
   float hal_sz;
   float vignette;
@@ -56,13 +54,14 @@ void main()
   vec3  tir_tint = vec3(1.03, 1.00, 0.96);
   vec3  halo     = 0.52 * b0 + 0.33 * b1 + 0.15 * b2 * tir_tint;
 
-  float scatter  = clamp(eff_hal * 0.24, 0.0, 0.60);
+  // Emission-weighted glass scatter preserves crisp pitch-black scanlines in shadows.
+  float h_lum    = dot(halo, vec3(0.2627, 0.6780, 0.0593));
+  float emit_w   = smoothstep(0.015, 0.42, h_lum);
+  float scatter  = clamp(eff_hal * 0.24, 0.0, 0.60) * emit_w;
   vec3  diff     = mix(base, halo, scatter);
 
-  // Softly highlight-weighted luminous bloom on top of phosphor glow.
-  float h_lum    = dot(halo, vec3(0.2627, 0.6780, 0.0593));
-  float hl_w     = smoothstep(0.08, 0.95, h_lum);
-  vec3  add_glow = eff_hal * 0.22 * mix(0.25, 1.0, hl_w) * (0.45 * b0 + 0.38 * b1 + 0.17 * b2 * tir_tint);
+  float hl_w     = smoothstep(0.10, 0.95, h_lum);
+  vec3  add_glow = eff_hal * 0.24 * mix(0.10, 1.0, hl_w) * (0.45 * b0 + 0.38 * b1 + 0.17 * b2 * tir_tint);
 
   imageStore(img_out, ipos, vec4(diff + add_glow, 1.0));
 }

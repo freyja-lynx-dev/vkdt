@@ -1,32 +1,28 @@
-preset:combo:custom:pvm trinitron:hd bvm 1080:consumer tv:rf / vhs:photographic
+preset:combo:custom:pvm trinitron:hd bvm 1080:consumer tv:photographic
 strength:slider:0.0:1.0
-tabs:tabs:signal:beam:mask:glass
+tabs:tabs:beam:mask:glass
 ---
 tab:tabs:0
-ntsc:slider:0.0:1.0
-comb:slider:0.0:1.0
-luma bw:slider:0.15:1.0
-chrm bw:slider:0.05:1.0
-ringing:slider:0.0:1.0
-rf noise:slider:0.0:1.0
-jitter:slider:0.0:1.0
----
-tab:tabs:1
 lines:slider:0.0:1080.0
 scan str:slider:0.0:1.0
 beam blm:slider:0.0:1.0
+rgb bw:slider:0.20:1.0
 conv:slider:0.0:3.0
-curv:slider:0.0:0.45
+defocus:slider:0.0:1.0
 gamma:slider:1.8:2.8
 ---
-tab:tabs:2
+tab:tabs:1
 mask:combo:none:aperture grille:slot mask:shadow mask
 mask str:slider:0.0:1.0
 mask sc:slider:0.20:4.0
+damper:slider:0.0:1.0
 phosphor:slider:0.0:1.0
+tube wp:slider:0.0:1.0
 black:slider:0.0:0.04
 ---
-tab:tabs:3
+tab:tabs:2
+geom:combo:flat:cylindrical:spherical
+curv:slider:0.0:0.45
 hal amt:slider:0.0:2.0
 hal sz:slider:0.2:3.0
 vignette:slider:0.0:1.0

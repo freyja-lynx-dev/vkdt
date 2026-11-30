@@ -1,0 +1,96 @@
+#version 460
+// SPDX-License-Identifier: BSD-2-Clause
+#extension GL_GOOGLE_include_directive : enable
+#include "shared.glsl"
+#include "constants.h"
+
+layout(local_size_x = DT_LOCAL_SIZE_X, local_size_y = DT_LOCAL_SIZE_Y, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 1) uniform params_t
+{
+  int   preset;
+  float strength;
+  int   tabs;
+  float lines;
+  float scan_str;
+  float beam_blm;
+  float rgb_bw;
+  float conv;
+  float defocus;
+  float gamma;
+  int   mask;
+  float mask_str;
+  float mask_sc;
+  float damper;
+  float phosphor;
+  float tube_wp;
+  float black;
+  int   geom;
+  float curv;
+  float hal_amt;
+  float hal_sz;
+  float vignette;
+} params;
+
+layout(set = 1, binding = 0) uniform sampler2D img_in;
+layout(set = 1, binding = 1) uniform writeonly image2D img_out;
+
+void main()
+{
+  ivec2 ipos = ivec2(gl_GlobalInvocationID);
+  ivec2 sz   = imageSize(img_out);
+  if(any(greaterThanEqual(ipos, sz))) return;
+
+  vec2  uv       = (vec2(ipos) + 0.5) / vec2(sz);
+  float s        = clamp(params.strength, 0.0, 1.0);
+  float eff_scan = params.scan_str * s;
+  float eff_bw   = mix(1.0, params.rgb_bw, s);
+
+  bool do_v = (params.lines >= 60.0) && (eff_scan > 0.0001) && (float(sz.y) > params.lines * 1.35);
+  bool do_h = (eff_bw < 0.999);
+
+  if(!do_v && !do_h)
+  {
+    imageStore(img_out, ipos, vec4(texelFetch(img_in, ipos, 0).rgb, 1.0));
+    return;
+  }
+
+  float dy_step = do_v ? (0.42 / params.lines) : 0.0;
+  float dx_step = do_h ? ((1.0 - eff_bw) * 0.0009) : 0.0;
+
+  const float vy[5] = float[](-1.0, -0.5, 0.0, 0.5, 1.0);
+  const float wy[5] = float[](0.12, 0.23, 0.30, 0.23, 0.12);
+  const float hx[3] = float[](-1.0, 0.0, 1.0);
+  const float wx[3] = float[](0.25, 0.50, 0.25);
+
+  vec3 acc = vec3(0.0);
+  if(do_v && do_h)
+  {
+    for(int j = 0; j < 5; j++)
+      for(int i = 0; i < 3; i++)
+      {
+        vec2 cuv = clamp(uv + vec2(hx[i] * dx_step, vy[j] * dy_step), vec2(0.0), vec2(1.0));
+        acc += (wy[j] * wx[i]) * textureLod(img_in, cuv, 0.0).rgb;
+      }
+  }
+  else if(do_v)
+  {
+    for(int j = 0; j < 5; j++)
+    {
+      vec2 cuv = clamp(uv + vec2(0.0, vy[j] * dy_step), vec2(0.0), vec2(1.0));
+      acc += wy[j] * textureLod(img_in, cuv, 0.0).rgb;
+    }
+  }
+  else // do_h only
+  {
+    const float hx5[5] = float[](-1.5, -0.75, 0.0, 0.75, 1.5);
+    const float wx5[5] = float[](0.10, 0.24, 0.32, 0.24, 0.10);
+    for(int i = 0; i < 5; i++)
+    {
+      vec2 cuv = clamp(uv + vec2(hx5[i] * dx_step, 0.0), vec2(0.0), vec2(1.0));
+      acc += wx5[i] * textureLod(img_in, cuv, 0.0).rgb;
+    }
+  }
+
+  imageStore(img_out, ipos, vec4(acc, 1.0));
+}

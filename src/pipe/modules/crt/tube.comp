@@ -12,24 +12,22 @@ layout(std140, set = 0, binding = 1) uniform params_t
   int   preset;
   float strength;
   int   tabs;
-  float ntsc;
-  float comb;
-  float luma_bw;
-  float chrm_bw;
-  float ringing;
-  float rf_noise;
-  float jitter;
   float lines;
   float scan_str;
   float beam_blm;
+  float rgb_bw;
   float conv;
-  float curv;
+  float defocus;
   float gamma;
   int   mask;
   float mask_str;
   float mask_sc;
+  float damper;
   float phosphor;
+  float tube_wp;
   float black;
+  int   geom;
+  float curv;
   float hal_amt;
   float hal_sz;
   float vignette;
@@ -50,50 +48,46 @@ float spow(float v, float p)
   return sign(v) * pow(max(abs(v), 1e-7), p);
 }
 
-vec3 spow3(vec3 v, float p)
-{
-  return sign(v) * pow(max(abs(v), vec3(1e-7)), vec3(p));
-}
-
-float sample_channel_709(vec2 uv, int ch, float gamma_ratio)
+// Linear Rec.2020 -> linear Rec.709 single channel with BT.1886 cathode toe + CRT gamma contrast.
+float sample_channel_709(vec2 uv, int ch, float gamma_ratio, float b_toe)
 {
   vec3 rgb2020 = textureLod(img_in, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rgb;
   vec3 rgb709  = matrix_rec2020_to_rec709 * rgb2020;
   float v = rgb709[ch];
+  if(v >= 0.0 && b_toe > 0.0)
+    return pow(v + b_toe, gamma_ratio) - pow(b_toe, gamma_ratio);
   return spow(v, gamma_ratio);
 }
 
-// Virtual scanlines with brightness-dependent beam widening and analytical band-limiting.
-float sample_scan_channel(vec2 uv, int ch, ivec2 sz, float eff_scan, float beam_blm, float gamma_ratio)
+// Vertical scanline beam profiler with brightness-dependent widening and analytical band-limiting.
+float sample_scan_v(vec2 uv, int ch, ivec2 sz, float eff_scan, float eff_blm, float gamma_ratio, float b_toe)
 {
-  float direct = sample_channel_709(uv, ch, gamma_ratio);
+  float direct = sample_channel_709(uv, ch, gamma_ratio, b_toe);
   if(params.lines < 60.0 || eff_scan <= 0.0001)
     return direct;
 
-  float dp_y = params.lines / max(float(sz.y), 1.0);
-  // Smoothly blend to continuous sampling if pixel spacing approaches/exceeds scanline Nyquist.
+  float dp_y     = params.lines / max(float(sz.y), 1.0);
   float nyq_fade = 1.0 - smoothstep(0.35, 0.58, dp_y);
   if(nyq_fade <= 0.001)
     return direct;
 
-  float sy     = uv.y * params.lines;
-  float base_l = floor(sy);
+  float sy      = uv.y * params.lines;
+  float base_l  = floor(sy);
   float sig_min = mix(0.46, 0.21, eff_scan);
-  float sig_max = mix(0.48, 0.54 + 0.22 * beam_blm, eff_scan);
-  // Reference midtone Gaussian integral preserves mid-gray exposure across scanline depth.
+  float sig_max = mix(0.48, 0.54 + 0.22 * eff_blm, eff_scan);
   float sig_mid = mix(sig_min, sig_max, 0.42);
   float sig_mid_eff = sqrt(sig_mid * sig_mid + 0.25 * dp_y * dp_y);
-  float norm_ref = sqrt(2.0 * M_PI) * sig_mid_eff;
+  float norm_ref    = sqrt(2.0 * M_PI) * sig_mid_eff;
 
   float acc = 0.0;
   for(int k = -1; k <= 1; k++)
   {
     float lc  = base_l + float(k) + 0.5;
     float yc  = clamp(lc / params.lines, 0.0, 1.0);
-    float s_k = sample_channel_709(vec2(uv.x, yc), ch, gamma_ratio);
+    float s_k = sample_channel_709(vec2(uv.x, yc), ch, gamma_ratio, b_toe);
     float d   = sy - lc;
 
-    float drive = clamp(pow(max(s_k, 0.0), 0.5) * (0.65 + 0.90 * beam_blm), 0.0, 1.0);
+    float drive = clamp(pow(max(s_k, 0.0), 0.5) * (0.65 + 0.90 * eff_blm), 0.0, 1.0);
     float sig   = mix(sig_min, sig_max, drive);
     float sig_e = sqrt(sig * sig + 0.25 * dp_y * dp_y);
     float g     = exp(-0.5 * (d * d) / (sig_e * sig_e));
@@ -103,40 +97,87 @@ float sample_scan_channel(vec2 uv, int ch, ivec2 sz, float eff_scan, float beam_
   return mix(direct, acc, nyq_fade);
 }
 
+// Combined electron-gun beam sampling: vertical scanlines + horizontal spot bloom & corner defocus.
+float sample_beam_channel(
+    vec2  uv_c,
+    int   ch,
+    ivec2 sz,
+    float r2,
+    float eff_scan,
+    float eff_blm,
+    float eff_defocus,
+    float gamma_ratio,
+    float b_toe)
+{
+  float c0      = sample_scan_v(uv_c, ch, sz, eff_scan, eff_blm, gamma_ratio, b_toe);
+  float dx_def  = eff_defocus * r2 * 0.00055;
+  float hl_h    = clamp(pow(max(c0, 0.0), 0.5), 0.0, 1.0) * eff_blm * 0.00055;
+  float dx_spot = dx_def + hl_h;
+  if(dx_spot <= 1e-5)
+    return c0;
+
+  float cl = sample_scan_v(vec2(clamp(uv_c.x - dx_spot, 0.0, 1.0), uv_c.y), ch, sz, eff_scan, eff_blm, gamma_ratio, b_toe);
+  float cr = sample_scan_v(vec2(clamp(uv_c.x + dx_spot, 0.0, 1.0), uv_c.y), ch, sz, eff_scan, eff_blm, gamma_ratio, b_toe);
+  return 0.25 * cl + 0.50 * c0 + 0.25 * cr;
+}
+
+// 2-harmonic band-limited cos^4 phosphor stripe profile (strictly >= 0, unit spatial mean = 1.0).
+vec3 stripe_cos4(vec3 t, float a1, float a2)
+{
+  return 1.0 + (4.0 / 3.0) * a1 * cos(2.0 * M_PI * t) + (1.0 / 3.0) * a2 * cos(4.0 * M_PI * t);
+}
+
 void main()
 {
   ivec2 ipos = ivec2(gl_GlobalInvocationID);
   ivec2 sz   = imageSize(img_out);
   if(any(greaterThanEqual(ipos, sz))) return;
 
-  vec2  uv        = (vec2(ipos) + 0.5) / vec2(sz);
-  float s         = clamp(params.strength, 0.0, 1.0);
-  float eff_curv  = params.curv * s;
-  float eff_conv  = params.conv * s;
-  float eff_scan  = params.scan_str * s;
-  float eff_mask  = params.mask_str * s;
-  float eff_phos  = params.phosphor * s;
-  float eff_vig   = params.vignette * s;
-  float eff_black = params.black * s;
-  float gamma_rat = mix(1.0, params.gamma / 2.2, s);
+  vec2  uv          = (vec2(ipos) + 0.5) / vec2(sz);
+  float s           = clamp(params.strength, 0.0, 1.0);
+  float eff_scan    = params.scan_str * s;
+  float eff_blm     = params.beam_blm * s;
+  float eff_conv    = params.conv * s;
+  float eff_defocus = params.defocus * s;
+  float eff_mask    = params.mask_str * s;
+  float eff_damper  = params.damper * s;
+  float eff_phos    = params.phosphor * s;
+  float eff_wp      = params.tube_wp * s;
+  float eff_black   = params.black * s;
+  float eff_curv    = params.curv * s;
+  float eff_vig     = params.vignette * s;
+  float gamma_rat   = mix(1.0, params.gamma / 2.2, s);
+  float b_toe       = 0.015 * eff_black;
 
-  float aspect    = float(sz.x) / max(float(sz.y), 1.0);
+  float aspect      = float(sz.x) / max(float(sz.y), 1.0);
 
-  // Gentle barrel tube curvature in [-1, 1]^2.
-  float k = eff_curv * 0.50;
-  vec2 p = uv * 2.0 - 1.0;
-  vec2 q = p * (1.0 + k * vec2(p.y * p.y * 0.65 + p.x * p.x * 0.35,
-                               p.x * p.x * 0.65 + p.y * p.y * 0.35))
-             / (1.0 + k * 0.35);
-  vec2 wuv = q * 0.5 + 0.5;
-
-  // Rounded glass bezel SDF when curvature is active.
+  // Tube geometry: flat, cylindrical (Trinitron), or spherical (shadow/slot TV).
+  vec2  p     = uv * 2.0 - 1.0;
+  vec2  q     = p;
   float bezel = 1.0;
-  if(eff_curv > 0.0001)
+  if(params.geom != CRT_GEOM_FLAT && eff_curv > 0.0001)
   {
-    float cr = mix(0.005, 0.065, clamp(eff_curv / 0.45, 0.0, 1.0));
-    vec2  b  = vec2(1.0) - vec2(cr);
-    vec2  d  = abs(q) - b;
+    float cr = 0.01;
+    if(params.geom == CRT_GEOM_CYL)
+    {
+      float k = eff_curv * 0.55;
+      q = vec2(
+        p.x * (1.0 + k * 0.25 * p.x * p.x) / (1.0 + k * 0.25),
+        p.y * (1.0 + k * 0.42 * p.x * p.x)
+      );
+      cr = mix(0.004, 0.035, clamp(eff_curv / 0.45, 0.0, 1.0));
+    }
+    else // CRT_GEOM_SPHERE
+    {
+      float k = eff_curv * 0.50;
+      q = p * (1.0 + k * vec2(p.y * p.y * 0.65 + p.x * p.x * 0.35,
+                              p.x * p.x * 0.65 + p.y * p.y * 0.35))
+            / (1.0 + k * 0.35);
+      cr = mix(0.005, 0.065, clamp(eff_curv / 0.45, 0.0, 1.0));
+    }
+
+    vec2  b   = vec2(1.0) - vec2(cr);
+    vec2  d   = abs(q) - b;
     float sdf = length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0) - cr;
     float aa  = 2.2 / max(float(min(sz.x, sz.y)), 1.0);
     bezel = 1.0 - smoothstep(-aa, aa, sdf);
@@ -147,19 +188,19 @@ void main()
     return;
   }
 
-  // Static + corner-radial RGB convergence offset (frame-relative).
+  vec2  wuv  = q * 0.5 + 0.5;
   float r2   = dot(q, q);
   float base = eff_conv * 0.0011;
   vec2  off_r = vec2(-0.42 * base, -0.10 * base) + q * r2 * (0.55 * base);
   vec2  off_g = vec2(0.0);
   vec2  off_b = vec2( 0.42 * base,  0.10 * base) - q * r2 * (0.48 * base);
 
-  float r = sample_scan_channel(wuv + off_r, 0, sz, eff_scan, params.beam_blm, gamma_rat);
-  float g = sample_scan_channel(wuv + off_g, 1, sz, eff_scan, params.beam_blm, gamma_rat);
-  float b = sample_scan_channel(wuv + off_b, 2, sz, eff_scan, params.beam_blm, gamma_rat);
-  vec3 rgb709 = vec3(r, g, b);
+  float r = sample_beam_channel(wuv + off_r, 0, sz, r2, eff_scan, eff_blm, eff_defocus, gamma_rat, b_toe);
+  float g = sample_beam_channel(wuv + off_g, 1, sz, r2, eff_scan, eff_blm, eff_defocus, gamma_rat, b_toe);
+  float b = sample_beam_channel(wuv + off_b, 2, sz, r2, eff_scan, eff_blm, eff_defocus, gamma_rat, b_toe);
+  vec3  rgb709 = vec3(r, g, b);
 
-  // Band-limited phosphor mask (decoupled from virtual line count; unit average = 1.0).
+  // Band-limited 2-harmonic cos^4 black-matrix phosphor masks (decoupled from virtual lines).
   if(params.mask != CRT_MASK_NONE && eff_mask > 0.0001)
   {
     const float ref_lines = 480.0;
@@ -170,47 +211,61 @@ void main()
     float cx = wuv.x * triads_x;
     float cy = wuv.y * triads_y;
 
-    float fw_x = triads_x / max(float(sz.x), 1.0);
-    float fw_y = triads_y / max(float(sz.y), 1.0);
-    float att_x = exp(-2.0 * M_PI * M_PI * fw_x * fw_x);
-    float att_y = exp(-2.0 * M_PI * M_PI * fw_y * fw_y);
+    float fw_x   = triads_x / max(float(sz.x), 1.0);
+    float fw_y   = triads_y / max(float(sz.y), 1.0);
+    float att1_x = exp(-2.0 * M_PI * M_PI * fw_x * fw_x);
+    float att2_x = exp(-8.0 * M_PI * M_PI * fw_x * fw_x);
+    float att1_y = exp(-2.0 * M_PI * M_PI * fw_y * fw_y);
 
     vec3 mrgb = vec3(1.0);
     if(params.mask == CRT_MASK_APERTURE)
     {
-      vec3 phase = vec3(0.0, 1.0/3.0, 2.0/3.0);
-      mrgb = 1.0 + 0.58 * att_x * cos(2.0 * M_PI * (cx - phase));
+      mrgb = stripe_cos4(cx - vec3(0.0, 1.0/3.0, 2.0/3.0), att1_x, att2_x);
     }
     else if(params.mask == CRT_MASK_SLOT)
     {
-      vec3 phase = vec3(0.0, 1.0/3.0, 2.0/3.0);
-      vec3 horiz = 1.0 + 0.52 * att_x * cos(2.0 * M_PI * (cx - phase));
-      float stag = cy + 0.5 * floor(cx);
-      float vert = 1.0 + 0.34 * att_y * cos(2.0 * M_PI * stag);
+      vec3  horiz = stripe_cos4(cx - vec3(0.0, 1.0/3.0, 2.0/3.0), att1_x, att2_x);
+      float stag  = cy + 0.5 * floor(cx);
+      float vert  = 1.0 + 0.45 * att1_y * cos(2.0 * M_PI * stag);
       mrgb = horiz * vert;
     }
     else // CRT_MASK_SHADOW
     {
       float row_stag = 0.5 * floor(cy);
-      vec3  phase    = vec3(0.0, 1.0/3.0, 2.0/3.0) + row_stag;
-      vec3  hx       = 1.0 + 0.52 * att_x * cos(2.0 * M_PI * (cx - phase));
-      float vy       = 1.0 + 0.42 * att_y * cos(2.0 * M_PI * cy);
+      vec3  hx = stripe_cos4(cx - (vec3(0.0, 1.0/3.0, 2.0/3.0) + row_stag), att1_x, att2_x);
+      float vy = 1.0 + 0.52 * att1_y * cos(2.0 * M_PI * cy);
       mrgb = hx * vy;
     }
 
-    rgb709 *= mix(vec3(1.0), max(mrgb, vec3(0.05)), eff_mask);
+    rgb709 *= mix(vec3(1.0), max(mrgb, vec3(0.0)), eff_mask);
   }
 
-  // P22 / SMPTE-C phosphor colorimetry + subtle saturation feel.
+  // Trinitron horizontal tension damper wires at 1/3 and 2/3 screen height.
+  if(params.mask == CRT_MASK_APERTURE && eff_damper > 0.001)
+  {
+    float wire_w = max(0.0007, 0.9 / max(float(sz.y), 1.0));
+    float w1     = exp(-0.5 * pow((wuv.y - 1.0/3.0) / wire_w, 2.0));
+    float w2     = exp(-0.5 * pow((wuv.y - 2.0/3.0) / wire_w, 2.0));
+    rgb709 *= (1.0 - 0.30 * eff_damper * clamp(w1 + w2, 0.0, 1.0));
+  }
+
+  // SMPTE-C P22 phosphor primaries.
   if(eff_phos > 0.0)
   {
-    vec3 p22 = M_P22_TO_REC709 * rgb709;
+    vec3  p22 = M_P22_TO_REC709 * rgb709;
     float lum = dot(p22, vec3(0.2126, 0.7152, 0.0722));
     p22 = mix(vec3(lum), p22, 1.08);
     rgb709 = mix(rgb709, p22, eff_phos);
   }
 
-  // Curved glass vignette + ambient glass room reflection floor + bezel.
+  // Trinitron D65 -> D93 cool tube white point adaptation.
+  if(eff_wp > 0.0)
+  {
+    vec3 d93 = matrix_xyz_to_rec709 * (matrix_cat_d65_to_d93 * (matrix_rec709_to_xyz * rgb709));
+    rgb709 = mix(rgb709, d93, eff_wp);
+  }
+
+  // Vignette, ambient faceplate reflection floor, and curved glass bezel.
   float vig = 1.0 - clamp(eff_vig * 0.28 * r2, 0.0, 0.85);
   rgb709 = rgb709 * vig + vec3(eff_black);
   rgb709 *= bezel;
