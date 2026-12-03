@@ -120,10 +120,72 @@ float sample_beam_channel(
   return 0.25 * cl + 0.50 * c0 + 0.25 * cr;
 }
 
-// 2-harmonic band-limited cos^4 phosphor stripe profile (strictly >= 0, unit spatial mean = 1.0).
-vec3 stripe_cos4(vec3 t, float a1, float a2)
+// Abramowitz & Stegun 7.1.26 erf/erfc (max error < 1.5e-7, cancellation-free for erfc).
+float fast_erfc(float x)
 {
-  return 1.0 + (4.0 / 3.0) * a1 * cos(2.0 * M_PI * t) + (1.0 / 3.0) * a2 * cos(4.0 * M_PI * t);
+  float ax = abs(x);
+  float t  = 1.0 / (1.0 + 0.3275911 * ax);
+  float r  = (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t
+              - 0.284496736) * t + 0.254829592) * t * exp(-ax * ax);
+  return x >= 0.0 ? r : 2.0 - r;
+}
+
+float fast_erf(float x)
+{
+  float ax = abs(x);
+  float t  = 1.0 / (1.0 + 0.3275911 * ax);
+  float r  = (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t
+              - 0.284496736) * t + 0.254829592) * t * exp(-ax * ax);
+  return sign(x) * (1.0 - r);
+}
+
+// Unit-integral Gaussian-convolved 1D boxcar of width w (strictly >= 0, zero ringing).
+float box_gauss_1d(float t, float w, float inv_s2)
+{
+  return (0.5 / w) * (fast_erf((t + 0.5 * w) * inv_s2) - fast_erf((t - 0.5 * w) * inv_s2));
+}
+
+// Period-1 periodic stripe train (exact spatial mean = 1.0).
+float periodic_box_1d(float t, float w, float inv_s2)
+{
+  float u = t - round(t);
+  return box_gauss_1d(u, w, inv_s2) + box_gauss_1d(u - 1.0, w, inv_s2) + box_gauss_1d(u + 1.0, w, inv_s2);
+}
+
+// Period-2 periodic stripe train (exact spatial mean = 0.5), for seam-free staggered slot columns.
+float periodic_box_p2(float t, float w, float inv_s2)
+{
+  float u = t - 2.0 * round(0.5 * t);
+  return box_gauss_1d(u, w, inv_s2) + box_gauss_1d(u - 2.0, w, inv_s2) + box_gauss_1d(u + 2.0, w, inv_s2);
+}
+
+// Exact 2D integral of 0.5 * erfc((r - R0) / (sqrt(2) * sig)) over R^2.
+float shadow_disk_area(float R0, float sig)
+{
+  float a = R0 / (1.41421356 * sig);
+  return 0.5 * M_PI * (R0 * R0 + sig * sig) * (1.0 + fast_erf(a))
+       + 1.25331414 * R0 * sig * exp(-a * a);
+}
+
+// Single color channel of a hexagonal dot-trio shadow mask (Px = 1, Py = 1/sqrt(3), unit spatial mean = 1.0).
+float shadow_dot_ch(float x, float y, float R0, float inv_s2, float norm)
+{
+  const float PY = 0.57735027; // 1 / sqrt(3)
+  float dx1   = x - round(x);
+  float dy1   = y - round(y / PY) * PY;
+  float dy1_n = dy1 - (dy1 >= 0.0 ? PY : -PY);
+
+  float x2    = x - 0.5;
+  float y2    = y - 0.5 * PY;
+  float dx2   = x2 - round(x2);
+  float dy2   = y2 - round(y2 / PY) * PY;
+  float dy2_n = dy2 - (dy2 >= 0.0 ? PY : -PY);
+
+  float v = fast_erfc((length(vec2(dx1, dy1))   - R0) * inv_s2)
+          + fast_erfc((length(vec2(dx1, dy1_n)) - R0) * inv_s2)
+          + fast_erfc((length(vec2(dx2, dy2))   - R0) * inv_s2)
+          + fast_erfc((length(vec2(dx2, dy2_n)) - R0) * inv_s2);
+  return 0.5 * norm * v;
 }
 
 void main()
@@ -199,41 +261,86 @@ void main()
   float b = sample_beam_channel(wuv + off_b, 2, sz, r2, eff_scan, eff_blm, eff_defocus, gamma_rat, b_toe);
   vec3  rgb709 = vec3(r, g, b);
 
-  // Band-limited 2-harmonic cos^4 black-matrix phosphor masks (decoupled from virtual lines).
+  // Band-limited, energy-conserving black-matrix phosphor masks in isotropic triad coordinates.
   if(params.mask != CRT_MASK_NONE && eff_mask > 0.0001)
   {
     const float ref_lines = 480.0;
-    float sc        = max(params.mask_sc, 0.1);
-    float triads_x  = (ref_lines * aspect * 0.72) / sc;
-    float triads_y  = ref_lines / sc;
+    float sc       = max(params.mask_sc, 0.1);
+    float triads_x = (ref_lines * aspect * 0.72) / sc;
+    float triads_y = triads_x / max(aspect, 1e-4);
 
+    // Isotropic coordinates where 1.0 = one horizontal RGB triad period in both X and Y.
     float cx = wuv.x * triads_x;
     float cy = wuv.y * triads_y;
-
-    float fw_x   = triads_x / max(float(sz.x), 1.0);
-    float fw_y   = triads_y / max(float(sz.y), 1.0);
-    float att1_x = exp(-2.0 * M_PI * M_PI * fw_x * fw_x);
-    float att2_x = exp(-8.0 * M_PI * M_PI * fw_x * fw_x);
-    float att1_y = exp(-2.0 * M_PI * M_PI * fw_y * fw_y);
+    float fw = triads_x / max(float(sz.x), 1.0);
 
     vec3 mrgb = vec3(1.0);
     if(params.mask == CRT_MASK_APERTURE)
     {
-      mrgb = stripe_cos4(cx - vec3(0.0, 1.0/3.0, 2.0/3.0), att1_x, att2_x);
+      // Trinitron black-matrix aperture grille: vertical RGB stripes with dark guard bands.
+      float nyq = 1.0 - smoothstep(0.32, 0.48, fw);
+      if(nyq > 0.001)
+      {
+        const float wx = 0.23; // ~69% phosphor fill, ~31% black matrix
+        float sig_x  = sqrt(0.018 * 0.018 + (0.35 * fw) * (0.35 * fw));
+        float inv_s2 = 1.0 / (1.41421356 * sig_x);
+        vec3  s = vec3(
+          periodic_box_1d(cx - 1.0/6.0, wx, inv_s2),
+          periodic_box_1d(cx - 3.0/6.0, wx, inv_s2),
+          periodic_box_1d(cx - 5.0/6.0, wx, inv_s2)
+        );
+        mrgb = mix(vec3(1.0), s, nyq);
+      }
     }
     else if(params.mask == CRT_MASK_SLOT)
     {
-      vec3  horiz = stripe_cos4(cx - vec3(0.0, 1.0/3.0, 2.0/3.0), att1_x, att2_x);
-      float stag  = cy + 0.5 * floor(cx);
-      float vert  = 1.0 + 0.45 * att1_y * cos(2.0 * M_PI * stag);
-      mrgb = horiz * vert;
+      // Staggered brick-wall RGB slot mask with vertical black matrix and horizontal tie-bars.
+      float nyq = 1.0 - smoothstep(0.28, 0.44, fw);
+      if(nyq > 0.001)
+      {
+        const float wx = 0.23;
+        const float wy = 0.78;
+        const float py = 1.05; // slot vertical pitch in triad units
+        float sig_x   = sqrt(0.018 * 0.018 + (0.35 * fw) * (0.35 * fw));
+        float sig_y   = sqrt(0.022 * 0.022 + (0.35 * fw) * (0.35 * fw)) / py;
+        float inv_sx2 = 1.0 / (1.41421356 * sig_x);
+        float inv_sy2 = 1.0 / (1.41421356 * sig_y);
+
+        float ys  = cy / py;
+        float v_e = periodic_box_1d(ys,       wy, inv_sy2);
+        float v_o = periodic_box_1d(ys - 0.5, wy, inv_sy2);
+
+        vec3 h_e = vec3(
+          periodic_box_p2(cx - 1.0/6.0, wx, inv_sx2),
+          periodic_box_p2(cx - 3.0/6.0, wx, inv_sx2),
+          periodic_box_p2(cx - 5.0/6.0, wx, inv_sx2)
+        );
+        vec3 h_o = vec3(
+          periodic_box_p2(cx - 7.0/6.0,  wx, inv_sx2),
+          periodic_box_p2(cx - 9.0/6.0,  wx, inv_sx2),
+          periodic_box_p2(cx - 11.0/6.0, wx, inv_sx2)
+        );
+        mrgb = mix(vec3(1.0), h_e * v_e + h_o * v_o, nyq);
+      }
     }
     else // CRT_MASK_SHADOW
     {
-      float row_stag = 0.5 * floor(cy);
-      vec3  hx = stripe_cos4(cx - (vec3(0.0, 1.0/3.0, 2.0/3.0) + row_stag), att1_x, att2_x);
-      float vy = 1.0 + 0.52 * att1_y * cos(2.0 * M_PI * cy);
-      mrgb = hx * vy;
+      // Close-packed hexagonal dot-trio (delta-triad) circular phosphor dots in black matrix.
+      float nyq = 1.0 - smoothstep(0.16, 0.26, fw);
+      if(nyq > 0.001)
+      {
+        const float R0    = 0.122;       // dot radius (~0.366 * dot spacing d=1/3, ~49% fill / 51% black matrix)
+        const float A_HEX = 0.28867513;  // hexagonal unit cell area per color = 1 / (2 * sqrt(3))
+        float sig    = sqrt(0.012 * 0.012 + (0.30 * fw) * (0.30 * fw));
+        float inv_s2 = 1.0 / (1.41421356 * sig);
+        float norm   = A_HEX / shadow_disk_area(R0, sig);
+        vec3  d = vec3(
+          shadow_dot_ch(cx - 1.0/6.0, cy, R0, inv_s2, norm),
+          shadow_dot_ch(cx - 3.0/6.0, cy, R0, inv_s2, norm),
+          shadow_dot_ch(cx - 5.0/6.0, cy, R0, inv_s2, norm)
+        );
+        mrgb = mix(vec3(1.0), d, nyq);
+      }
     }
 
     rgb709 *= mix(vec3(1.0), max(mrgb, vec3(0.0)), eff_mask);
