@@ -107,7 +107,7 @@ crt_apply_preset(dt_module_t *module, int preset, int only_if_default)
 static inline int
 crt_amp_active_vals(float rgb_bw, float lines, float scan_str, uint32_t ht)
 {
-  const int need_prefilter = (lines >= 60.0f) && (scan_str > 0.0001f) && ((float)ht > lines * 1.35f);
+  const int need_prefilter = (lines >= 1.0f) && (scan_str > 0.0001f) && ((float)ht > lines * 1.35f);
   return (rgb_bw < 0.999f) || need_prefilter;
 }
 

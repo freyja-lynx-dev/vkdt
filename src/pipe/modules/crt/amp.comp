@@ -46,7 +46,7 @@ void main()
   float eff_scan = params.scan_str * s;
   float eff_bw   = mix(1.0, params.rgb_bw, s);
 
-  bool do_v = (params.lines >= 60.0) && (eff_scan > 0.0001) && (float(sz.y) > params.lines * 1.35);
+  bool do_v = (params.lines >= 1.0) && (eff_scan > 0.0001) && (float(sz.y) > params.lines * 1.35);
   bool do_h = (eff_bw < 0.999);
 
   if(!do_v && !do_h)
@@ -55,7 +55,7 @@ void main()
     return;
   }
 
-  float dy_step = do_v ? (0.42 / params.lines) : 0.0;
+  float dy_step = do_v ? min(0.42 / params.lines, 0.025) : 0.0;
   float dx_step = do_h ? ((1.0 - eff_bw) * 0.0009) : 0.0;
 
   const float vy[5] = float[](-1.0, -0.5, 0.0, 0.5, 1.0);

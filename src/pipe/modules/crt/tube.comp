@@ -36,11 +36,12 @@ layout(std140, set = 0, binding = 1) uniform params_t
 layout(set = 1, binding = 0) uniform sampler2D img_in;
 layout(set = 1, binding = 1) uniform writeonly image2D img_out;
 
-// SMPTE-C (RP 145) P22 phosphor primaries -> linear Rec.709 (GLSL column-major, row sums = 1.0).
+// Vintage P22 CRT phosphor primaries -> linear Rec.709 (GLSL column-major, row sums = 1.0).
+// Models warmer Y2O2S:Eu red, yellow-green ZnS:Cu,Al green, and electric ZnS:Ag blue.
 const mat3 M_P22_TO_REC709 = mat3(
-   0.9395421,  0.0177722, -0.0016216,
-   0.0501814,  0.9657929, -0.0043697,
-   0.0102766,  0.0164349,  1.0059913
+   0.900,  0.055, -0.025,
+   0.110,  0.905, -0.045,
+  -0.010,  0.040,  1.070
 );
 
 float spow(float v, float p)
@@ -63,21 +64,18 @@ float sample_channel_709(vec2 uv, int ch, float gamma_ratio, float b_toe)
 float sample_scan_v(vec2 uv, int ch, ivec2 sz, float eff_scan, float eff_blm, float gamma_ratio, float b_toe)
 {
   float direct = sample_channel_709(uv, ch, gamma_ratio, b_toe);
-  if(params.lines < 60.0 || eff_scan <= 0.0001)
+  if(params.lines < 1.0 || eff_scan <= 0.0001)
     return direct;
 
   float dp_y     = params.lines / max(float(sz.y), 1.0);
-  float nyq_fade = 1.0 - smoothstep(0.35, 0.58, dp_y);
+  float nyq_fade = 1.0 - smoothstep(0.42, 0.58, dp_y);
   if(nyq_fade <= 0.001)
     return direct;
 
   float sy      = uv.y * params.lines;
   float base_l  = floor(sy);
-  float sig_min = mix(0.46, 0.21, eff_scan);
-  float sig_max = mix(0.48, 0.54 + 0.22 * eff_blm, eff_scan);
-  float sig_mid = mix(sig_min, sig_max, 0.42);
-  float sig_mid_eff = sqrt(sig_mid * sig_mid + 0.25 * dp_y * dp_y);
-  float norm_ref    = sqrt(2.0 * M_PI) * sig_mid_eff;
+  float sig_min = mix(0.45, 0.13, eff_scan);
+  float sig_max = mix(0.46, 0.25 + 0.19 * eff_blm, eff_scan);
 
   float acc = 0.0;
   for(int k = -1; k <= 1; k++)
@@ -87,11 +85,12 @@ float sample_scan_v(vec2 uv, int ch, ivec2 sz, float eff_scan, float eff_blm, fl
     float s_k = sample_channel_709(vec2(uv.x, yc), ch, gamma_ratio, b_toe);
     float d   = sy - lc;
 
-    float drive = clamp(pow(max(s_k, 0.0), 0.5) * (0.65 + 0.90 * eff_blm), 0.0, 1.0);
+    float drive = clamp(pow(max(s_k, 0.0), 0.5) * (0.50 + 0.60 * eff_blm), 0.0, 1.0);
     float sig   = mix(sig_min, sig_max, drive);
-    float sig_e = sqrt(sig * sig + 0.25 * dp_y * dp_y);
+    float sig_e = sqrt(sig * sig + 0.16 * dp_y * dp_y);
+    float norm  = sqrt(2.0 * M_PI) * sig_e;
     float g     = exp(-0.5 * (d * d) / (sig_e * sig_e));
-    acc += s_k * (g / norm_ref);
+    acc += s_k * (g / norm);
   }
 
   return mix(direct, acc, nyq_fade);
@@ -249,12 +248,12 @@ void main()
     rgb709 *= (1.0 - 0.30 * eff_damper * clamp(w1 + w2, 0.0, 1.0));
   }
 
-  // SMPTE-C P22 phosphor primaries.
+  // Vintage P22 CRT phosphor primaries and emissive chroma boost.
   if(eff_phos > 0.0)
   {
     vec3  p22 = M_P22_TO_REC709 * rgb709;
     float lum = dot(p22, vec3(0.2126, 0.7152, 0.0722));
-    p22 = mix(vec3(lum), p22, 1.08);
+    p22 = mix(vec3(lum), p22, 1.24);
     rgb709 = mix(rgb709, p22, eff_phos);
   }
 
