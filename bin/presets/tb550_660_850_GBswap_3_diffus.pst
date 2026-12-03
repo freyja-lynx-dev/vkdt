@@ -8,7 +8,7 @@ module:i-lut:spectem
 
 # white balance, channel swap (g <-> b)
 param:colour:01:temp:6504
-param:colour:01:white:0.2191:1:2.15742:0
+param:colour:01:white:0.417989:1:1.991833:0
 param:colour:ir:matrix:5
 param:colour:ir:mat:1:0:0:0:0:1:0:1:0
 param:colour:ir:white:1:1:1:1
@@ -38,7 +38,9 @@ param:i-lut:spectem:filename:data/spectra-em.lut
 param:filmsim:01:process:0
 param:filmsim:01:film:5
 param:filmsim:01:ev film:0
-param:filmsim:01:g film:1
+param:filmsim:01:g film:1.2
+param:filmsim:01:g fast:1.2
+param:filmsim:01:g slow:1.2
 param:filmsim:01:couplers:1
 param:filmsim:01:cp amt:0.25
 param:filmsim:01:cp rad:52.5
