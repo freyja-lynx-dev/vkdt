@@ -1845,6 +1845,7 @@ render_darkroom_modals()
       if(ok == 1)
       {
         int new_modid = dt_module_add(&vkdt.graph_dev, dt_token(filename), dt_token(mod_inst));
+        if(new_modid >= 0) vkdt.wstate.module_added = new_modid;
         if(new_modid >= 0) dt_graph_history_module(&vkdt.graph_dev, new_modid);
       }
     }
@@ -2047,6 +2048,13 @@ dt_gui_darkroom_dspy_mouse_button(GLFWwindow* window, int button, int action, in
     struct nk_rect b = vkdt.wstate.active_dspy_bound;
     if(action == 0 || NK_INBOX(x,y,b.x,b.y,b.w,b.h))
     {
+      // use the interaction lod while dragging on the dspy
+      if(action)
+      {
+        if(button == 0 && NK_INBOX(x,y,b.x,b.y,b.w,b.h))
+          dt_gui_set_lod(vkdt.wstate.lod_interact);
+      }
+      else dt_gui_set_lod(vkdt.wstate.lod_fine);
       static double last_button_click = 0.0;
       double dt = glfwGetTime() - last_button_click;
       if(action)
