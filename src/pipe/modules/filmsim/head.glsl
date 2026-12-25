@@ -72,7 +72,7 @@ layout(std140, set = 0, binding = 1) uniform params_t
   float film_ill;
   int   input_colour;
 } params;
-const int s_paper_offset = 22; // first paper in data list/lut; == len(film_stocks) in mklut-profiles.py
+const int s_paper_offset = 24; // first paper in data list/lut; == len(film_stocks) in mklut-profiles.py
 
 // what process selects, matching the combo order in params.ui
 #define s_process_print     FILMSIM_PROCESS_PRINT

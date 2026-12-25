@@ -27,6 +27,8 @@ fujifilm_provia_100f
 fujifilm_velvia_100
 kodak_doublex
 kodak_trix
+harman_phoenix_200
+harman_phoenix_ii
 )
 
 # must match print_papers in mklut-profiles.py and the paper combo in params.ui
@@ -200,7 +202,7 @@ rm neutral-start.cfg neutral.cfg
 #endif
 
 // ev paper, filter c, filter m, filter y
-static const float wb[22][9][4] = {
+static const float wb[24][9][4] = {
 {
 { // kodak_gold_200 kodak_endura_premier 0 0
 0.413297,
@@ -1431,6 +1433,118 @@ static const float wb[22][9][4] = {
 0,
 1,
 0.984708,
+},
+},
+{
+{ // harman_phoenix_200 kodak_endura_premier 22 0
+1.15058,
+0,
+0.338526,
+0.819866,
+},
+{ // harman_phoenix_200 kodak_supra_endura 22 1
+1.10595,
+0,
+0.211073,
+0.77334,
+},
+{ // harman_phoenix_200 kodak_ultra_endura 22 2
+1.15321,
+0,
+0.332107,
+0.819915,
+},
+{ // harman_phoenix_200 kodak_portra_endura 22 3
+1.1115,
+0,
+0.203718,
+0.775082,
+},
+{ // harman_phoenix_200 kodak_ektacolor_edge 22 4
+1.16213,
+0,
+0.234143,
+0.797368,
+},
+{ // harman_phoenix_200 fujifilm_crystal_archive_typeii 22 5
+1.12622,
+0,
+0.434209,
+0.844797,
+},
+{ // harman_phoenix_200 kodak_2383 22 6
+0.989761,
+0,
+0.468006,
+0.879453,
+},
+{ // harman_phoenix_200 kodak_2393 22 7
+1.0729,
+0,
+0.432319,
+0.872552,
+},
+{ // harman_phoenix_200 kodak_2302 22 8
+0.525669,
+0,
+0.63313,
+0.982747,
+},
+},
+{
+{ // harman_phoenix_ii kodak_endura_premier 23 0
+0.890306,
+0,
+0.619008,
+0.862941,
+},
+{ // harman_phoenix_ii kodak_supra_endura 23 1
+0.855286,
+0,
+0.546012,
+0.830011,
+},
+{ // harman_phoenix_ii kodak_ultra_endura 23 2
+0.892177,
+0,
+0.615182,
+0.862946,
+},
+{ // harman_phoenix_ii kodak_portra_endura 23 3
+0.860387,
+0,
+0.541596,
+0.831262,
+},
+{ // harman_phoenix_ii kodak_ektacolor_edge 23 4
+0.902344,
+0,
+0.561986,
+0.846643,
+},
+{ // harman_phoenix_ii fujifilm_crystal_archive_typeii 23 5
+0.864906,
+0,
+0.675291,
+0.8854,
+},
+{ // harman_phoenix_ii kodak_2383 23 6
+0.764656,
+0,
+0.689514,
+0.906157,
+},
+{ // harman_phoenix_ii kodak_2393 23 7
+0.835454,
+0,
+0.6727,
+0.901487,
+},
+{ // harman_phoenix_ii kodak_2302 23 8
+0.431151,
+0,
+0.571802,
+0.967675,
 },
 },
 };

@@ -138,7 +138,7 @@ rm neutral-pos-start.cfg neutral-pos.cfg
 #endif
 
 // ev film, filter c, filter m, filter y
-static const float pos_wb[22][4] = {
+static const float pos_wb[24][4] = {
 { 0, 0, 0, 0 }, // kodak_gold_200 0 (not scanned as a positive)
 { 0, 0, 0, 0 }, // kodak_ultramax_400 1 (not scanned as a positive)
 { 0, 0, 0, 0 }, // kodak_ektar_100 2 (not scanned as a positive)
@@ -186,4 +186,6 @@ static const float pos_wb[22][4] = {
 0.728296,
 0.746786,
 },
+{ 0, 0, 0, 0 }, // harman_phoenix_200 22 (not scanned as a positive)
+{ 0, 0, 0, 0 }, // harman_phoenix_ii 23 (not scanned as a positive)
 };

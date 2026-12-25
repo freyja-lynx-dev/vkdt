@@ -196,6 +196,9 @@ film_stocks = [
     # black & white
     'kodak_doublex',
     'kodak_trix',
+    # experimental colour negative
+    'harman_phoenix_200',
+    'harman_phoenix_ii',
 ]
 print_papers = [
     # RA-4 colour paper
