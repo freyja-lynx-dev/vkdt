@@ -136,6 +136,46 @@ dt_graph_history_append(
   }
 }
 
+// Run module->so->check_params() and append any sibling parameters it mutated
+// (e.g. filmsim auto-WB on film/paper/process change, or preset combos) so
+// history replay restores them consistently.
+static inline dt_graph_run_t
+dt_graph_history_check_params(
+    dt_graph_t *graph,
+    int         modid,
+    int         parid,
+    int         num,
+    void       *oldval,
+    double      throttle)
+{
+  dt_module_t *mod = graph->module + modid;
+  if(!mod->so->check_params) return s_graph_run_none;
+  uint8_t *snap = 0;
+  if(graph->history_item && mod->param_size > 0)
+  {
+    snap = malloc(mod->param_size);
+    if(snap) memcpy(snap, mod->param, mod->param_size);
+  }
+  const uint32_t prev_end = graph->history_item_end;
+  dt_graph_run_t flags = mod->so->check_params(mod, parid, num, oldval);
+  if(snap)
+  {
+    if(graph->history_item_end == prev_end)
+    { // check_params didn't record its own history entries; append any sibling params it modified
+      for(int p = 0; p < mod->so->num_params; p++)
+      {
+        if(p == parid) continue;
+        const dt_ui_param_t *param = mod->so->param[p];
+        const size_t sz = dt_ui_param_size(param->type, param->cnt);
+        if(memcmp(snap + param->offset, mod->param + param->offset, sz))
+          dt_graph_history_append(graph, modid, p, throttle);
+      }
+    }
+    free(snap);
+  }
+  return flags;
+}
+
 static inline void
 dt_graph_history_module(
     dt_graph_t *graph,

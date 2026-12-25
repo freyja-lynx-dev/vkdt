@@ -135,8 +135,7 @@ dt_radial_menu_dr_abort(dt_radial_menu_dr_t *m)
     float oldval = val[0];
     dt_graph_run_t flags = s_graph_run_none;
     memcpy(vkdt.graph_dev.module[m->modid].param + param->offset, &m->prev_val, sizeof(float));
-    if(vkdt.graph_dev.module[m->modid].so->check_params)
-      flags = vkdt.graph_dev.module[m->modid].so->check_params(vkdt.graph_dev.module+m->modid, m->parid, num, &oldval);
+    flags = dt_graph_history_check_params(&vkdt.graph_dev, m->modid, m->parid, num, &oldval, throttle);
     vkdt.graph_dev.runflags = s_graph_run_record_cmd_buf | flags;
     vkdt.graph_dev.active_module = m->modid;
     dt_graph_history_append(&vkdt.graph_dev, m->modid, m->parid, throttle);
@@ -160,8 +159,7 @@ dt_radial_menu_dr_reset(dt_radial_menu_dr_t *m)
     float oldval = val[0];
     dt_graph_run_t flags = s_graph_run_none;
     memcpy(vkdt.graph_dev.module[m->modid].param + param->offset, param->val, dt_ui_param_size(param->type, param->cnt));
-    if(vkdt.graph_dev.module[m->modid].so->check_params)
-      flags = vkdt.graph_dev.module[m->modid].so->check_params(vkdt.graph_dev.module+m->modid, m->parid, num, &oldval);
+    flags = dt_graph_history_check_params(&vkdt.graph_dev, m->modid, m->parid, num, &oldval, throttle);
     vkdt.graph_dev.runflags = s_graph_run_record_cmd_buf | flags;
     vkdt.graph_dev.active_module = m->modid;
     dt_graph_history_append(&vkdt.graph_dev, m->modid, m->parid, throttle);

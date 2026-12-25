@@ -193,8 +193,7 @@ dt_radial_widget(
   if(0)
   {
 changed:
-    if(vkdt.graph_dev.module[modid].so->check_params)
-      flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, &oldval);
+    flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, &oldval, throttle);
     vkdt.graph_dev.runflags = s_graph_run_record_cmd_buf | flags;
     vkdt.graph_dev.active_module = modid;
     dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);

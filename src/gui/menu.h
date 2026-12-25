@@ -1393,10 +1393,7 @@ dt_menu_exec_combo(const char *action)
         + vkdt.graph_dev.module[modid].so->param[parid]->offset);
     int32_t oldval = *p;
     *p = val;
-    dt_graph_run_t flags = s_graph_run_none;
-    if(vkdt.graph_dev.module[modid].so->check_params)
-      flags = vkdt.graph_dev.module[modid].so->check_params(
-          vkdt.graph_dev.module + modid, parid, 0, &oldval);
+    dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, 0, &oldval, 0.0);
     vkdt.graph_dev.runflags = flags | s_graph_run_record_cmd_buf;
     vkdt.graph_dev.active_module = modid;
     dt_graph_history_append(&vkdt.graph_dev, modid, parid, 0.0);

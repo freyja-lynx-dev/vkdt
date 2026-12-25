@@ -251,9 +251,7 @@ dt_dragkey_reset(dt_dragkey_t *d)
     const float *rp = dt_module_param_float(vkdt.graph_dev.module + c->modid, c->parid);
     float oldval = rp ? rp[c->component] : 0.0f;
     memcpy(vkdt.graph_dev.module[c->modid].param + pp->offset, pp->val, dt_ui_param_size(pp->type, pp->cnt));
-    if(vkdt.graph_dev.module[c->modid].so->check_params)
-      runflags |= vkdt.graph_dev.module[c->modid].so->check_params(
-          vkdt.graph_dev.module + c->modid, c->parid, c->component, &oldval);
+    runflags |= dt_graph_history_check_params(&vkdt.graph_dev, c->modid, c->parid, c->component, &oldval, 0.0);
     // vkdt.graph_dev.active_module = c->modid;
     dt_graph_history_append(&vkdt.graph_dev, c->modid, c->parid, 0.0);
   }

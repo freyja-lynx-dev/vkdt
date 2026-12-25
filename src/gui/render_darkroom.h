@@ -295,9 +295,7 @@ render_darkroom_widget(int modid, int parid, int is_fav_menu)
       if(*val != oldval) change = 1;
       if(change)
       {
-        dt_graph_run_t flags = s_graph_run_none;
-        if(vkdt.graph_dev.module[modid].so->check_params)
-          flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, &oldval);
+        dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, &oldval, throttle);
         vkdt.graph_dev.runflags |= s_graph_run_record_cmd_buf | flags;
         vkdt.graph_dev.active_module = modid;
         dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);
@@ -318,9 +316,7 @@ render_darkroom_widget(int modid, int parid, int is_fav_menu)
       if(*val != oldval) change = 1;
       if(change)
       {
-        dt_graph_run_t flags = s_graph_run_none;
-        if(vkdt.graph_dev.module[modid].so->check_params)
-          flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, &oldval);
+        dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, &oldval, throttle);
         vkdt.graph_dev.runflags |= flags | s_graph_run_record_cmd_buf;
         vkdt.graph_dev.active_module = modid;
         dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);
@@ -493,9 +489,7 @@ render_darkroom_widget(int modid, int parid, int is_fav_menu)
       {
         if(hsv.g > 0.0 && hsv.b > 0.0) cc_hsv[hash] = hsv;
         else cc_hsv[hash] = (struct nk_colorf){cc_hsv[hash].r, hsv.g, hsv.b};
-        dt_graph_run_t flags = s_graph_run_none;
-        if(vkdt.graph_dev.module[modid].so->check_params)
-          flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, &oldval);
+        dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, &oldval, throttle);
         vkdt.graph_dev.runflags = flags | s_graph_run_record_cmd_buf;
         vkdt.graph_dev.active_module = modid;
         dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);
@@ -654,9 +648,7 @@ render_darkroom_widget(int modid, int parid, int is_fav_menu)
       if(memcmp(oldval, val, sizeof(float)*4)) change = 1;
       if(change)
       {
-        dt_graph_run_t flags = s_graph_run_none;
-        if(vkdt.graph_dev.module[modid].so->check_params)
-          flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, oldval);
+        dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, oldval, throttle);
         vkdt.graph_dev.runflags |= flags | s_graph_run_record_cmd_buf;
         vkdt.graph_dev.active_module = modid;
         dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);
@@ -686,9 +678,7 @@ render_darkroom_widget(int modid, int parid, int is_fav_menu)
       if(memcmp(val, &oldval, sizeof(float)*3)) change = 1;
       if(change)
       {
-        dt_graph_run_t flags = s_graph_run_none;
-        if(vkdt.graph_dev.module[modid].so->check_params)
-          flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, &oldval);
+        dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, &oldval, throttle);
         vkdt.graph_dev.runflags |= flags | s_graph_run_record_cmd_buf;
         vkdt.graph_dev.active_module = modid;
         dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);
@@ -751,9 +741,7 @@ render_darkroom_widget(int modid, int parid, int is_fav_menu)
 
       if(change)
       {
-        dt_graph_run_t flags = s_graph_run_none;
-        if(vkdt.graph_dev.module[modid].so->check_params)
-          flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, &oldval);
+        dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, &oldval, throttle);
         vkdt.graph_dev.runflags |= flags | s_graph_run_record_cmd_buf;
         vkdt.graph_dev.active_module = modid;
         dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);
@@ -798,9 +786,7 @@ render_darkroom_widget(int modid, int parid, int is_fav_menu)
       if(oldval != *val) change = 1;
       if(change)
       {
-        dt_graph_run_t flags = s_graph_run_none;
-        if(vkdt.graph_dev.module[modid].so->check_params)
-          flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, &oldval);
+        dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, &oldval, throttle);
         vkdt.graph_dev.runflags |= flags | s_graph_run_record_cmd_buf;
         vkdt.graph_dev.active_module = modid;
         dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);
@@ -861,9 +847,7 @@ render_darkroom_widget(int modid, int parid, int is_fav_menu)
 
       if(change)
       {
-        dt_graph_run_t flags = s_graph_run_none;
-        if(vkdt.graph_dev.module[modid].so->check_params)
-          flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, &oldval);
+        dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, &oldval, throttle);
         vkdt.graph_dev.runflags |= flags | s_graph_run_record_cmd_buf;
         vkdt.graph_dev.active_module = modid;
         dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);
@@ -927,9 +911,7 @@ render_darkroom_widget(int modid, int parid, int is_fav_menu)
 
       if(change)
       {
-        dt_graph_run_t flags = s_graph_run_none;
-        if(vkdt.graph_dev.module[modid].so->check_params)
-          flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, &oldval);
+        dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, &oldval, throttle);
         vkdt.graph_dev.runflags |= flags | s_graph_run_record_cmd_buf;
         vkdt.graph_dev.active_module = modid;
         dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);
@@ -1074,9 +1056,7 @@ render_darkroom_widget(int modid, int parid, int is_fav_menu)
     if(*val != oldval) change = 1;
     if(change)
     {
-      dt_graph_run_t flags = s_graph_run_none;
-      if(vkdt.graph_dev.module[modid].so->check_params)
-        flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, &oldval);
+      dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, &oldval, throttle);
       vkdt.graph_dev.runflags |= s_graph_run_record_cmd_buf | flags;
       vkdt.graph_dev.active_module = modid;
       dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);
@@ -1358,9 +1338,7 @@ render_darkroom_widget(int modid, int parid, int is_fav_menu)
             if(*val != oldval) change = 1;
             if(change)
             {
-              dt_graph_run_t flags = s_graph_run_none;
-              if(vkdt.graph_dev.module[modid].so->check_params)
-                flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, &oldval);
+              dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, &oldval, throttle);
               vkdt.graph_dev.runflags |= s_graph_run_record_cmd_buf | flags;
               vkdt.graph_dev.active_module = modid;
               dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);
@@ -1587,9 +1565,7 @@ render_darkroom_widget(int modid, int parid, int is_fav_menu)
       {
         if(nk_input_is_key_pressed(&ctx->input, NK_KEY_SHIFT)) // lockstep all three if shift is pressed
           for(int k=3*(comp/3);k<3*(comp/3)+3;k++) val[k-comp] = val[0];
-        dt_graph_run_t flags = s_graph_run_none;
-        if(vkdt.graph_dev.module[modid].so->check_params)
-          flags = vkdt.graph_dev.module[modid].so->check_params(vkdt.graph_dev.module+modid, parid, num, &oldval);
+        dt_graph_run_t flags = dt_graph_history_check_params(&vkdt.graph_dev, modid, parid, num, &oldval, throttle);
         vkdt.graph_dev.runflags |= s_graph_run_record_cmd_buf | flags;
         vkdt.graph_dev.active_module = modid;
         dt_graph_history_append(&vkdt.graph_dev, modid, parid, throttle);
